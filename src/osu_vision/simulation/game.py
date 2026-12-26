@@ -17,8 +17,8 @@ from osu_vision.datasets.beatmap import SLIDER, SPINNER, Chart, HitObject
 from osu_vision.datasets.interface import Interface
 from osu_vision.datasets.scene import Painter, Play, Timeline
 from osu_vision.datasets.style import OSU_CENTRE, Style
-from osu_vision.evaluation.health import Health
 from osu_vision.frame import CENTRE_X, CENTRE_Y
+from osu_vision.simulation.health import Health
 
 CENTRE = np.array([CENTRE_X, CENTRE_Y])
 GREAT, OK, MEH, MISS, WAITING = 300, 100, 50, 0, -1

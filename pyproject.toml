@@ -49,6 +49,7 @@ source_modules = [
 forbidden_modules = [
     "osu_vision.datasets",
     "osu_vision.evaluation",
+    "osu_vision.simulation",
     "osu_vision.training",
 ]
 
@@ -71,6 +72,7 @@ containers = ["osu_vision"]
 layers = [
     "commands",
     "training | evaluation",
+    "simulation",
     "datasets",
     "play",
     "learned | capture",

@@ -4,7 +4,6 @@ import numpy as np
 import pytest
 import torch
 
-from osu_vision.evaluation.shared_eyes import MOST_SPOTS, SharedEyes, take_seat
 from osu_vision.frame import HEIGHT, WIDTH
 from osu_vision.perception.detector import ObjectDetector, Shape, save_detector
 from osu_vision.perception.ring_network import (
@@ -13,6 +12,7 @@ from osu_vision.perception.ring_network import (
     save_rings,
 )
 from osu_vision.perception.rings import ANGLES, RADII
+from osu_vision.simulation.shared_eyes import MOST_SPOTS, SharedEyes, take_seat
 from osu_vision.workers import worker_pool
 
 ALONE_PX = 1e-4  # Batches round differently.

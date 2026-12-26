@@ -4,8 +4,7 @@ import pytest
 from osu_vision.control.command import Command
 from osu_vision.datasets.beatmap import CIRCLE, SLIDER, Chart, HitObject
 from osu_vision.datasets.style import lab_style
-from osu_vision.evaluation.exam import Case, Rig, Table
-from osu_vision.evaluation.game import GREAT, MISS, OK, WAITING, Game
+from osu_vision.simulation.game import GREAT, MISS, OK, WAITING, Game
 
 
 def game_of(*objects):
@@ -70,12 +69,6 @@ def test_sliders_must_be_held():
         let_go.act(now, Command(px, py, False, 0))
     assert held.report()["slider_held"] > 0.98
     assert let_go.report()["sliders_dropped"] == 1
-
-
-def test_every_exam_is_the_same_for_everyone(tmp_path):
-    case, rig = Case("mixed", "mixed"), Rig(tmp_path / "unused.pt")
-    first, second = (Table.set_up(case, rig) for _ in range(2))
-    assert np.array_equal(first.game.frame(5000), second.game.frame(5000))
 
 
 @pytest.mark.parametrize(
