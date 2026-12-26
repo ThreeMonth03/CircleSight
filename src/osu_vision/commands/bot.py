@@ -104,7 +104,9 @@ def describe(result: Measurements) -> str:
     )
 
 
-def describe_delay(delay: Delay) -> str:
+def describe_delay(delay: Delay, given_ms: float | None = None) -> str:
+    if given_ms is not None:
+        return f"固定提早 {given_ms:g} 毫秒按，不會自己校準。"
     text = f"現在提早 {delay.lead_ms + delay.shift_ms:.0f} 毫秒按"
     if delay.shift_ms:
         direction = "提早" if delay.shift_ms > 0 else "延後"
@@ -166,9 +168,10 @@ def main(arguments: list[str]) -> None:
         return
     print("準備好了。在遊戲裡開始譜面後按 F7，再按 F7 或 Esc 停止。")
     print("譜面有 Flashlight 時，改按 Shift+F7 開始。")
-    print("時機會在打的時候自己校準。F4 延後、F5 提早，每次 1 毫秒。")
+    if args.lead_ms is None:
+        print("時機會在打的時候自己校準。F4 延後、F5 提早，每次 1 毫秒。")
     while True:
-        print(describe_delay(delay), flush=True)
+        print(describe_delay(delay, args.lead_ms), flush=True)
         key, shifted = wait_for(F7, F4, F5)
         if key != F7:
             step = 1 if key == F5 else -1
