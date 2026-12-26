@@ -3,7 +3,7 @@ import pytest
 import torch
 
 from osu_vision.learned import journal, notes
-from osu_vision.learned.mind import Mind
+from osu_vision.learned.mind import Memory, Mind, Room
 from osu_vision.learned.network import (
     PER_HEAD,
     PlayerNetwork,
@@ -99,3 +99,23 @@ def test_another_kind_of_checkpoint_is_refused(tmp_path):
     torch.save({"model": {}, "task": "detector"}, tmp_path / "other.pt")
     with pytest.raises(ValueError, match="player"):
         load_player(tmp_path / "other.pt", "cpu")
+
+
+def test_a_memory_that_is_full_grows_and_reuses_what_was_forgotten():
+    memory = Memory(Room(2, 1, PICTURES, 1e6, PER_HEAD))
+    begun = len(memory.taken)
+
+    def seats_for(count, value):
+        new = np.full((2, 1, count, PER_HEAD), value, np.float32)
+        return memory.write(new, -new)
+
+    first, second = seats_for(begun - 1, 1.0), seats_for(3, 2.0)
+    assert len(memory.taken) > begun
+    assert not set(first) & set(second)
+    for part, sign in zip(memory.parts, (1, 1, -1, -1), strict=True):
+        assert (part[:, first] == sign).all()
+        assert (part[:, second] == 2 * sign).all()
+    memory.taken[first] = False
+    size = len(memory.taken)
+    assert set(seats_for(5, 3.0)) <= set(first)
+    assert len(memory.taken) == size

@@ -74,13 +74,14 @@ def unroll(pixels: np.ndarray, places, radii) -> np.ndarray:
     x = (places[:, 0, None, None] + size * _ACROSS).reshape(-1, RADII)
     y = (places[:, 1, None, None] + size * _DOWN).reshape(-1, RADII)
     # OpenCV looks up at most four channels at once, and a frame has three.
-    parts = [
-        cv2.remap(
-            pixels[..., first : first + 3].copy(), x, y, cv2.INTER_LINEAR
-        )
-        for first in range(0, pixels.shape[2], 3)
-    ]
     channels = pixels.shape[2]
+    frames = [
+        np.empty((*pixels.shape[:2], 3), pixels.dtype)
+        for _ in range(0, channels, 3)
+    ]
+    same = np.repeat(np.arange(channels), 2).tolist()  # From where, to where.
+    cv2.mixChannels([pixels], frames, same)
+    parts = [cv2.remap(frame, x, y, cv2.INTER_LINEAR) for frame in frames]
     joined = np.concatenate(parts, 2)
     return joined.reshape(len(places), ANGLES, RADII, channels)
 

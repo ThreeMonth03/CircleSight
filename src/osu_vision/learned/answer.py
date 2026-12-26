@@ -54,7 +54,7 @@ def _press_ticks(press: np.ndarray, waited: float) -> list[int]:
     return [round(time - waited) for time in times]
 
 
-def _way(path: np.ndarray, here: complex) -> np.ndarray:
+def _way(path: np.ndarray, here: complex) -> list[complex]:
     """A smooth way through the knots, one point per millisecond."""
     steps = (path[:, 0] + 1j * path[:, 1]) * PATH_UNIT_PX
     knots = np.append(0j, steps) + here
@@ -66,7 +66,8 @@ def _way(path: np.ndarray, here: complex) -> np.ndarray:
     beyond = np.maximum(ticks - at[-1], 0)
     way = way + (knots[-1] - knots[-2]) / KNOT_MS * beyond
     padded = np.pad(way, SMOOTH_MS // 2, "edge")
-    return np.convolve(padded, np.ones(SMOOTH_MS) / SMOOTH_MS, "valid")
+    smooth = np.convolve(padded, np.ones(SMOOTH_MS) / SMOOTH_MS, "valid")
+    return smooth.tolist()  # Single numbers of NumPy are slow to work with.
 
 
 class _Fingers:

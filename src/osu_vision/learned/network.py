@@ -34,6 +34,8 @@ NOTE_INPUTS = (
 OWN_INPUTS = journal.FACTS + 2 * len(WAVES_MS) * (1 + journal.PRESSES)
 
 Turns = tuple[Tensor, Tensor]
+# Keys and values [H, seats, PER_HEAD], and which of these seats are taken.
+Memory = tuple[Tensor, Tensor, Tensor]
 
 
 @dataclass(frozen=True)
@@ -62,15 +64,30 @@ def turns_at(times: Tensor, across: Tensor, down: Tensor) -> Turns:
         -1,
     )
     turn = (turn - turn.floor()) * 2 * torch.pi
-    return turn.cos(), turn.sin()
+    return turn.cos()[:, None], turn.sin()[:, None]
 
 
 def _rotate(x: Tensor, turns: Turns, back: bool = False) -> Tensor:
-    """Turn `x` [B, H, N, PER_HEAD] by the turns [B, N, PER_HEAD / 2]."""
-    cos, sin = turns[0][:, None], turns[1][:, None]
-    sin = -sin if back else sin
+    """Turn `x` [..., B, H, N, PER_HEAD] by turns [B, 1, N, PER_HEAD / 2]."""
+    cos, sin = turns
     a, b = x.split(PER_HEAD // 2, -1)
+    if back:
+        return torch.cat([a * cos + b * sin, b * cos - a * sin], -1)
     return torch.cat([a * cos - b * sin, a * sin + b * cos], -1)
+
+
+def _attend(query: Tensor, key: Tensor, value: Tensor, memory: Memory):
+    """Look at the memory and at the present, without joining the two.
+
+    The memory is large, and a copy of it takes longer than this.
+    """
+    keys, values, taken = memory
+    before = query @ keys.transpose(-1, -2)
+    before = before.masked_fill(~taken, -torch.inf)
+    now = query @ key.transpose(-1, -2)
+    weights = (torch.cat([before, now], -1) / PER_HEAD**0.5).softmax(-1)
+    seats = keys.shape[1]
+    return weights[..., :seats] @ values + weights[..., seats:] @ value
 
 
 class _RMSNorm(nn.Module):
@@ -98,32 +115,28 @@ class _Block(nn.Module):
             nn.Linear(4 * width, width),
         )
 
-    def _split(self, x: Tensor, turns: Turns) -> list[Tensor]:
-        batch, seats, _ = x.shape
-        return [
-            _rotate(
-                part.view(batch, seats, self.heads, PER_HEAD).transpose(1, 2),
-                turns,
-            ).to(part.dtype)
-            for part in self.qkv(self.n1(x)).chunk(3, -1)
-        ]
+    def _split(self, x: Tensor, turns: Turns) -> tuple[Tensor, ...]:
+        """Query, key and value, each [B, H, N, PER_HEAD]."""
+        joined = self.qkv(self.n1(x))
+        parts = joined.unflatten(-1, (3, self.heads, PER_HEAD))
+        turned = _rotate(parts.permute(2, 0, 3, 1, 4), turns)
+        return turned.to(joined.dtype).unbind()
 
     def forward(
         self,
         x: Tensor,
         turns: Turns,
         mask: Tensor | None = None,
-        memory: tuple[Tensor, Tensor] | None = None,
+        memory: Memory | None = None,
     ) -> tuple[Tensor, Tensor, Tensor]:
         """Also returns the keys and values, for those who come later."""
         query, key, value = self._split(x, turns)
-        keys, values = key, value
-        if memory is not None:
-            keys = torch.cat([memory[0], key], 2)
-            values = torch.cat([memory[1], value], 2)
-        found = F.scaled_dot_product_attention(
-            query, keys, values, attn_mask=mask
-        )
+        if memory is None:
+            found = F.scaled_dot_product_attention(
+                query, key, value, attn_mask=mask
+            )
+        else:
+            found = _attend(query, key, value, memory)
         found = _rotate(found, turns, back=True)
         x = x + self.out(found.transpose(1, 2).flatten(2))
         return x + self.mlp(self.n2(x)), key, value
@@ -251,16 +264,17 @@ class Step(nn.Module):
         super().__init__()
         self.network = network
 
-    def forward(self, when, table, balls, own, keys, values):
-        """Keys and values are [depth, heads, seats remembered, PER_HEAD]."""
+    def forward(self, when, table, balls, own, taken, *memory):
+        """The memory: the keys of every block, then the values of each."""
         x = self.network.seats(table, balls, own)[None]
         places = torch.cat([own[None, journal.PLACE], table[:, notes.PLACE]])
         across, down = places[None, :, 0], places[None, :, 1]
         turns = turns_at(when.expand(1, x.shape[1]), across, down)
         new_keys, new_values = [], []
         for number, block in enumerate(self.network.blocks):
-            memory = keys[number][None], values[number][None]
-            x, key, value = block(x, turns, memory=memory)
+            keys = memory[number]
+            values = memory[number + len(self.network.blocks)]
+            x, key, value = block(x, turns, memory=(keys, values, taken))
             new_keys.append(key[0])
             new_values.append(value[0])
         path, press, held = self.network.answer(x[0, 0])
