@@ -56,9 +56,10 @@ OWN_SKIN_SHARE = 0.7
 STEADY_SHARE = 0.15  # Of the games of the teacher.
 RATES = 30, 45, 45, 45, 60, 80, 120  # Pictures per second.
 # The rest runs as unevenly as the first real plays of a hard map did, where
-# the game left little of the computer to the player.
+# the game left little of the computer to the player, or somewhat worse. The
+# player missed 14 times as often at a speed below all it had practised.
 SMOOTH_SHARE = 0.4
-BUSY_RATES = 28.0, 40.0
+BUSY_RATES = 25.0, 40.0
 SPINNER_SHARE = 0.12  # Of the games; few charts have one.
 # Hidden is harder to read, and only games contain it, so it comes often.
 MODS = (
@@ -237,9 +238,9 @@ def sample_delays(rng: np.random.Generator) -> Delays:
         return Delays(fps=float(rng.choice(RATES)))
     return Delays(
         fps=float(rng.uniform(*BUSY_RATES)),
-        jitter_ms=float(rng.uniform(4, 12)),
-        wait_ms=float(rng.uniform(20, 40)),
-        think_ms=float(rng.uniform(17, 28)),
+        jitter_ms=float(rng.uniform(4, 14)),
+        wait_ms=float(rng.uniform(20, 50)),
+        think_ms=float(rng.uniform(17, 32)),
         think_jitter_ms=float(rng.uniform(2, 6)),
     )
 
