@@ -86,6 +86,7 @@ def open_recorder(args, policy: Policy) -> Recorder | None:
     metadata = {
         "context": args.context,
         "checkpoint": args.detector,
+        "player": str(args.player) if args.player else "written rules",
         "action_applied": args.play,
         "metadata_columns": METADATA_COLUMNS,
         "inference_inputs": "pixels_and_onset_strengths",
