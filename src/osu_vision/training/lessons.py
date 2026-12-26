@@ -17,7 +17,7 @@ import numpy as np
 import torch
 
 from osu_vision.control.command import Command, Schedule
-from osu_vision.datasets.beatmap import Chart
+from osu_vision.datasets.beatmap import Chart, approach_rate_for
 from osu_vision.datasets.clips import FAMILY_SHARES
 from osu_vision.datasets.library import draw
 from osu_vision.datasets.mods import split_mods, with_mods
@@ -61,14 +61,18 @@ RATES = 30, 45, 45, 45, 60, 80, 120  # Pictures per second.
 SMOOTH_SHARE = 0.4
 BUSY_RATES = 25.0, 40.0
 SPINNER_SHARE = 0.12  # Of the games; few charts have one.
-# Hidden is harder to read, and only games contain it, so it comes often.
-MODS = (
-    *("", "", "", "HD", "HD", "HD", "HR", "DT", "DT", "EZ", "HT"),
-    *("HDHR", "HDDT", "HRDT", "HDHRDT", "HDHT", "EZHT", "FL", "FL", "FL"),
-)
+# Each kind of mod is drawn by itself, so that every combination comes up.
+HIDDEN_CHANCE, FLASHLIGHT_CHANCE = 0.4, 0.12
+SIZES = {"": 0.45, "HR": 0.35, "EZ": 0.2}
+SPEEDS = {"": 0.45, "DT": 0.35, "HT": 0.2}
+CALM_SPEEDS = {"": 0.7, "HT": 0.3}
+# Some charts get values that no mod would give them, up to those of OD 10
+# and AR 10 with DT. EZ shows up to 16 notes at once on the busiest maps.
+OWN_VALUES_SHARE = 0.3
+HIGHEST_RATE, HARSHEST = 11.0, 11.1
+MOST_AT_ONCE, SLOWEST_PREEMPT_MS = 18, 1800.0
 # Few charts of the library are slow, but people play many that are.
 SLOW_SHARE = 0.3
-SLOW_MODS = "", "", "HD", "EZ", "HT", "HR"
 SLOW_FAMILIES = {
     "jump": 0.15,
     "slider": 0.4,
@@ -205,11 +209,38 @@ def _generated_chart(slow: bool, rng: np.random.Generator) -> Chart:
     return practice_chart(family, rng, seconds, level, difficulty)
 
 
+def draw_mods(rng: np.random.Generator, calm: bool = False) -> str:
+    """Any mods that go together; calm charts are not made faster."""
+    hidden = "HD" if rng.random() < HIDDEN_CHANCE else ""
+    dark = "FL" if rng.random() < FLASHLIGHT_CHANCE else ""
+    size, speed = (
+        str(rng.choice(list(chances), p=list(chances.values())))
+        for chances in (SIZES, CALM_SPEEDS if calm else SPEEDS)
+    )
+    return hidden + size + speed + dark
+
+
+def with_own_values(chart: Chart, rng: np.random.Generator) -> Chart:
+    """AR, CS and OD as somebody might set them, each by itself."""
+    times = np.array([obj.start_ms for obj in chart.objects])
+    crowds = times[MOST_AT_ONCE:] - times[:-MOST_AT_ONCE]
+    longest = min([SLOWEST_PREEMPT_MS, *crowds])
+    slowest = min(approach_rate_for(longest), HIGHEST_RATE)
+    largest = 10.0 if rng.random() < 0.15 else 7.0
+    window = 80 - 6 * rng.uniform(4, HARSHEST)  # In real milliseconds.
+    return replace(
+        chart,
+        approach_rate=float(rng.uniform(slowest, HIGHEST_RATE)),
+        circle_size=float(rng.uniform(2, largest)),
+        overall_difficulty=float(80 - window * chart.clock_rate) / 6,
+    )
+
+
 def sample_game(part: str, rng: np.random.Generator) -> Game:
     """Any map, mods and look that the player may meet."""
     slow = rng.random() < SLOW_SHARE
     calm = slow and rng.random() < 0.5
-    mods = str(rng.choice(SLOW_MODS if calm else MODS))
+    mods = draw_mods(rng, calm)
     library = SLOW_LIBRARY_SHARE if slow else LIBRARY_SHARE
     if rng.random() < library:
         chart = _real_chart(part, slow, rng)
@@ -218,6 +249,8 @@ def sample_game(part: str, rng: np.random.Generator) -> Game:
     if rng.random() < SPINNER_SHARE:
         chart = with_spinner(chart, rng)
     chart = with_mods(chart, mods)
+    if rng.random() < OWN_VALUES_SHARE:
+        chart = with_own_values(chart, rng)
     style = _look(chart, rng)
     names = split_mods(mods)
     style = replace(style, hidden="HD" in names)
