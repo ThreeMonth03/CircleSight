@@ -11,18 +11,15 @@ from collections import deque
 from copy import copy
 from dataclasses import dataclass
 from itertools import pairwise
-from math import cos, inf, pi, sin
+from math import inf, pi, sin
 
 from osu_vision.control.ball import Ball, Pace
 from osu_vision.control.command import Command
 from osu_vision.control.echo import Lead
-from osu_vision.control.motion import Motion, MotionLimits
-from osu_vision.frame import CENTRE_X, CENTRE_Y
+from osu_vision.control.motion import CENTRE, Motion, MotionLimits
 from osu_vision.perception.perception import Sight
 from osu_vision.perception.reading import Detection
 from osu_vision.perception.tracker import Track
-
-CENTRE = complex(CENTRE_X, CENTRE_Y)
 
 
 @dataclass(frozen=True)
@@ -59,7 +56,6 @@ class Timing:
     # The game asks for the last 36 ms only once. The end is never known to the
     # millisecond, so the ball is let go well inside of them.
     tail_early_ms: float = 10.0
-    spin_period_ms: float = 130.0
     spin_on_ms: float = 150.0  # After the last sight of a spinner.
     sweep_until_ms: float = 250.0  # With FL, look around until then.
     sweep_period_ms: float = 650.0
@@ -74,7 +70,6 @@ class Aim:
     stream_gap_ms: float = 140.0
     ball_jump_px: float = 45.0
     ball_slack: float = 0.5  # Trail it by this much, in circle radii.
-    spin_radius_px: float = 28.0
     sweep_px: tuple[float, float] = (85.0, 62.0)
 
 
@@ -329,11 +324,7 @@ class Controller:
 
     def _spin(self, now_ms, elapsed):
         self._press_until = now_ms + 20
-        ahead = 20.0
-        rate = 2 * pi / self.timing.spin_period_ms
-        angle = rate * (now_ms + ahead)
-        arm = self.aim.spin_radius_px * complex(cos(angle), sin(angle))
-        self.motion.step(CENTRE + arm, elapsed, ahead, 1j * rate * arm)
+        self.motion.turn(now_ms, elapsed)
 
     def _sweep(self, now_ms, elapsed):
         """Pass the light over the whole field to find the next notes."""

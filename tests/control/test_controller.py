@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from osu_vision.control.controller import Aim, Controller, Timing
-from osu_vision.control.motion import MotionLimits
+from osu_vision.control.controller import Controller, Timing
+from osu_vision.control.motion import TURN_RADIUS_PX, MotionLimits
 from osu_vision.frame import CENTRE_X, CENTRE_Y, WAY_PX
 from osu_vision.perception.perception import Sight
 from osu_vision.perception.reading import Detection, Way
@@ -297,7 +297,7 @@ def test_spinner_rotates_around_the_centre_while_holding():
     angles = np.unwrap(np.arctan2(turning[:, 1], turning[:, 0]))
     assert abs(angles[-1] - angles[0]) > 6 * np.pi
     radius = np.hypot(*turning.T)
-    assert radius == pytest.approx(Aim().spin_radius_px, abs=6)
+    assert radius == pytest.approx(TURN_RADIUS_PX, abs=6)
     assert all(c.pressed for c in history[50:])
     assert_smooth(history)
 

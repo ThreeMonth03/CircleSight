@@ -95,14 +95,30 @@ class _Fingers:
         return knot > 0 and bool(self._wanted[knot - 1]) and clear
 
 
+def _hand(journal: Journal) -> Motion:
+    """The cursor as it will move when the plan begins."""
+    here, velocity, acceleration = journal.motion()
+    motion = Motion(here)
+    motion.velocity, motion.acceleration = velocity, acceleration
+    return motion
+
+
+def go_round(begin_ms: int, journal: Journal) -> list[Command]:
+    """Turn a spinner. This needs no judgement, so nothing is learned."""
+    motion, commands = _hand(journal), []
+    for tick in range(begin_ms, begin_ms + LENGTH_MS):
+        motion.turn(tick, 1.0)
+        spot = motion.position
+        commands.append(Command(spot.real, spot.imag, True, journal.count))
+    return commands
+
+
 def carry_out(
     answer: Answer, captured_ms: float, begin_ms: int, journal: Journal
 ) -> list[Command]:
     """Commands from `begin_ms` on, within the limits of the hand."""
-    here, velocity, acceleration = journal.motion()
-    motion = Motion(here)
-    motion.velocity, motion.acceleration = velocity, acceleration
-    way = _way(answer.path, here)
+    motion = _hand(journal)
+    way = _way(answer.path, motion.position)
     due = _press_ticks(answer.press, begin_ms - captured_ms)
     fingers = _Fingers(answer.keys, due, journal)
     commands = []

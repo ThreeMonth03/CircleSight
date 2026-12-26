@@ -13,7 +13,7 @@ import numpy as np
 
 from osu_vision.control.command import Schedule
 from osu_vision.control.echo import Lead
-from osu_vision.learned.answer import carry_out
+from osu_vision.learned.answer import carry_out, go_round, press_ms
 from osu_vision.learned.journal import Pressed
 from osu_vision.learned.mind import Thinker
 from osu_vision.learned.situation import Situation
@@ -24,6 +24,7 @@ from osu_vision.perception.reading import Detection
 # longer, the picture is as old as one that was taken earlier.
 TAUGHT_DELAY_MS = 17.0
 SAME_PX = 5.0  # A note is seen this close to where it was.
+SPIN_ON_MS = 150.0  # After the last sight of a spinner.
 
 
 @dataclass
@@ -47,6 +48,8 @@ class LearnedPilot:
         self._situation = Situation(flashlight)
         self._heads: list[Detection] = []
         self._hits: list[_Hit] = []
+        self._saw_spinner = False
+        self._spins_until = -math.inf
 
     @property
     def lead_ms(self) -> float:
@@ -69,9 +72,23 @@ class LearnedPilot:
         captured_ms = now_ms - (self._lead.ms - TAUGHT_DELAY_MS)
         table, own = self._situation.read(captured_ms, begin, reading)
         answer = self._mind(captured_ms, table, own)
-        plan = Schedule(begin, carry_out(answer, captured_ms, begin, journal))
+        if (
+            self._spins(now_ms, reading)
+            and press_ms(answer.press[0], 0) is None
+        ):
+            commands = go_round(begin, journal)
+        else:
+            commands = carry_out(answer, captured_ms, begin, journal)
+        plan = Schedule(begin, commands)
         journal.promise(plan)
         return plan
+
+    def _spins(self, now_ms: float, reading: Reading) -> bool:
+        """Two pictures in a row show a spinner, or did a moment ago."""
+        if reading.spinning and self._saw_spinner:
+            self._spins_until = now_ms + SPIN_ON_MS
+        self._saw_spinner = reading.spinning
+        return now_ms < self._spins_until
 
     def _take_in(self, now_ms: float, heads: list[Detection]) -> None:
         self._heads = heads
