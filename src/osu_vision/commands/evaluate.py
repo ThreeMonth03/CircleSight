@@ -22,6 +22,7 @@ from osu_vision.evaluation.exam import (
 )
 from osu_vision.evaluation.recordings import score_recordings
 from osu_vision.paths import DETECTOR, PLAYER, RINGS
+from osu_vision.simulation.session import Delays
 
 PAPERS = {
     "practice": lambda: CASES,
@@ -71,6 +72,7 @@ def _exam(args) -> dict:
         seed=args.seed,
         seconds=args.seconds,
         device=args.device,
+        delays=Delays(fps=args.fps),
         rhythm=args.rhythm,
         overall_difficulty=args.od,
         drain_rate=args.hp,
@@ -139,6 +141,12 @@ def main(arguments: list[str]) -> None:
     parser.add_argument("--seconds", type=float, default=Rig.seconds)
     parser.add_argument(
         "--seed", type=int, default=0, help="Another seed is another exam"
+    )
+    parser.add_argument(
+        "--fps",
+        type=float,
+        default=Delays.fps,
+        help="Pictures per second, as a slower or faster computer has them",
     )
     parser.add_argument(
         "--rhythm",
