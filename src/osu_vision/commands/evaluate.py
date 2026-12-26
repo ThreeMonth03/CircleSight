@@ -141,7 +141,10 @@ def main(arguments: list[str]) -> None:
         "--seed", type=int, default=0, help="Another seed is another exam"
     )
     parser.add_argument(
-        "--rhythm", choices=("off", "notes", "sound"), default=Rig.rhythm
+        "--rhythm",
+        choices=("off", "notes", "sound"),
+        default=Rig.rhythm,
+        help="Help the written rules with a beat; needs --rules",
     )
     parser.add_argument(
         "--od",
@@ -152,6 +155,8 @@ def main(arguments: list[str]) -> None:
     parser.add_argument("--hp", type=float, default=Rig.drain_rate)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args(arguments)
+    if args.rhythm != "off" and args.player:
+        parser.error("Only the written rules can use a rhythm: add --rules")
     report = _recordings(args) if args.source == "recordings" else _exam(args)
     if args.output:
         text = json.dumps({"gameplay": False, **report}, indent=2)

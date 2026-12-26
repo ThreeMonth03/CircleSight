@@ -37,9 +37,11 @@ def main(arguments: list[str]) -> None:
     parser.add_argument(
         "--sound",
         action="store_true",
-        help="Also use the rhythm of the game's own sound",
+        help="Also use the rhythm of the game's own sound; needs --rules",
     )
     args = live.parse(parser, arguments)
+    if args.sound and not args.rules:
+        parser.error("Only the written rules can use the sound: add --rules")
     thinking = ["--detector", args.detector, "--rings", args.rings]
     thinking.append("--play")
     if not args.rules:
