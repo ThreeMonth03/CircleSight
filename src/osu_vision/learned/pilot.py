@@ -24,6 +24,7 @@ from osu_vision.perception.reading import Detection
 # longer, the picture is as old as one that was taken earlier.
 TAUGHT_DELAY_MS = 17.0
 SAME_PX = 5.0  # A note is seen this close to where it was.
+SAME_APPROACH = 0.03  # And its ring grows no more than this, or it is another.
 SPIN_ON_MS = 150.0  # After the last sight of a spinner.
 
 
@@ -32,7 +33,8 @@ class _Hit:
     """A note that was pressed, watched until it is gone."""
 
     spot: complex
-    last_seen_ms: float
+    approach: float
+    last_seen_ms: float = 0.0
 
 
 def _spots(heads: list[Detection]) -> np.ndarray:
@@ -92,11 +94,12 @@ class LearnedPilot:
 
     def _take_in(self, now_ms: float, heads: list[Detection]) -> None:
         self._heads = heads
-        if heads:
-            spots = _spots(heads)
-            for hit in self._hits:
-                if np.abs(spots - hit.spot).min() < SAME_PX:
-                    hit.last_seen_ms = now_ms
+        spots = _spots(heads)
+        rings = np.array([head.approach for head in heads])
+        for hit in self._hits:
+            same = np.abs(spots - hit.spot) < SAME_PX
+            if np.any(same & (rings <= hit.approach + SAME_APPROACH)):
+                hit.last_seen_ms = now_ms
         self._hits = self._hits[-16:]
         self._lead.look(now_ms)
 
@@ -115,6 +118,6 @@ class LearnedPilot:
             if gap < 2 * radius
         ]
         if len(near) == 1 and gaps.min() < radius and not near[0].hidden:
-            hit = _Hit(complex(near[0].x, near[0].y), 0.0)
+            hit = _Hit(complex(near[0].x, near[0].y), near[0].approach)
             self._hits.append(hit)
             self._lead.pressed(hit, press.at_ms)

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from osu_vision.control.echo import Lead
+from osu_vision.control.echo import FLASH_MS, Lead
 from osu_vision.learned.answer import BIN_MS, BINS, KNOTS, NOTED, Answer
 from osu_vision.learned.journal import FIRST_PRESS
 from osu_vision.learned.pilot import TAUGHT_DELAY_MS, LearnedPilot
@@ -34,16 +34,18 @@ class Reader:
         return Answer(np.zeros((KNOTS, 2)), press, np.full(KNOTS, -9.0))
 
 
-def play(lead, delay_ms, notes):
-    """Notes every 400 ms at one spot, in pictures of `delay_ms` ago.
+def play(lead, delay_ms, notes, every_ms=400):
+    """Notes at one spot, in pictures of `delay_ms` ago.
 
     Returns the pilot and when it pressed.
     """
     pilot, presses = LearnedPilot(Reader(), lead), []
-    for now in np.arange(0.0, 400 * notes, FRAME_MS):
+    for now in np.arange(0.0, every_ms * notes, FRAME_MS):
         moment = now - delay_ms
-        due = 400 * ((moment + 250) // 400)  # Shown from 250 ms before.
-        hit = any(abs(at - due) < 150 and at <= moment for at in presses)
+        # Shown from 250 ms before.
+        due = every_ms * ((moment + 250) // every_ms)
+        shown = moment - FLASH_MS
+        hit = any(abs(at - due) < 150 and at <= shown for at in presses)
         left = (due - moment) / 1000
         heads = [] if hit else [Detection(*SPOT, 1.0, left)]
         reading = Reading(heads, [], False)
@@ -56,8 +58,8 @@ def play(lead, delay_ms, notes):
     return pilot, np.array(presses)
 
 
-def errors(presses):
-    return (presses + 200) % 400 - 200
+def errors(presses, every_ms=400):
+    return (presses + every_ms / 2) % every_ms - every_ms / 2
 
 
 @pytest.mark.parametrize("delay_ms", [17, 30])
@@ -68,7 +70,11 @@ def test_a_delay_that_is_known_is_made_up_for(delay_ms):
     assert np.median(errors(presses)) == pytest.approx(0, abs=3)
 
 
-def test_it_finds_the_delay_from_when_notes_vanish():
-    pilot, presses = play(Lead(20, finds=True), 30, notes=90)
+@pytest.mark.parametrize("every_ms", [400, 300])
+def test_it_finds_the_delay_from_when_notes_vanish(every_ms):
+    """Also when the next note shows up at the same spot right after."""
+    lead = Lead(20, finds=True)
+    pilot, presses = play(lead, 30, 90, every_ms)
     assert pilot.lead_ms == pytest.approx(30, abs=4)
-    assert np.median(errors(presses)[-20:]) == pytest.approx(0, abs=4)
+    late = errors(presses, every_ms)[-20:]
+    assert np.median(late) == pytest.approx(0, abs=4)

@@ -9,7 +9,10 @@ that. Close this window to quit.
 from __future__ import annotations
 
 import argparse
+import gc
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -82,10 +85,25 @@ def check(brain: Brain, eyes: Eyes) -> str:
     )
 
 
+@contextmanager
+def without_tidying() -> Iterator[None]:
+    """Python stops everything to look for unused objects; not while playing.
+
+    In real plays such a pause took up to 0.3 s and cost the combo.
+    """
+    gc.collect()
+    gc.disable()
+    try:
+        yield
+    finally:
+        gc.enable()
+
+
 def play_once(brain: Brain, args) -> Measurements:
     target = find_target()
     target.wait_for_foreground(0)
     with (
+        without_tidying(),
         on_stage(target, brain, stop_keys=(ESCAPE, F7)) as session,
         filming(target, args.fps) as reader,
     ):
@@ -116,7 +134,11 @@ def describe_delay(delay: Delay, given_ms: float | None = None) -> str:
 
 def play_and_learn(brain: Brain, delay: Delay, args) -> Delay:
     """Play one map, and return the delay as it is known afterwards."""
-    print(describe(play_once(brain, args)), flush=True)
+    try:
+        print(describe(play_once(brain, args)), flush=True)
+    except (RuntimeError, ValueError) as error:
+        print(f"沒有開始：{error}", flush=True)
+        return delay
     if args.lead_ms is not None:
         return delay
     return replace(delay, lead_ms=brain.lead_ms - delay.shift_ms)
@@ -179,11 +201,8 @@ def main(arguments: list[str]) -> None:
             remember_delay(BOT_SETTINGS, delay)
             continue
         dark = args.flashlight or shifted
-        try:
-            print(f"開始打{'（Flashlight）' if dark else ''}。", flush=True)
-            delay = play_and_learn(brain(dark), delay, args)
-            remember_delay(BOT_SETTINGS, delay)
-        except (RuntimeError, ValueError) as error:
-            print(f"沒有開始：{error}", flush=True)
+        print(f"開始打{'（Flashlight）' if dark else ''}。", flush=True)
+        delay = play_and_learn(brain(dark), delay, args)
+        remember_delay(BOT_SETTINGS, delay)
         while is_down(F7):  # It may have been the key that stopped.
             time.sleep(0.01)
