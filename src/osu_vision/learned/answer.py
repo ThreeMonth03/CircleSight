@@ -1,0 +1,118 @@
+"""Turn what the player answers into what the hands do."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from osu_vision.control.command import Command
+from osu_vision.control.motion import Motion
+from osu_vision.learned.journal import Journal
+
+LENGTH_MS = 64  # Of a plan: longer than nearly every gap between pictures.
+KNOT_MS, KNOTS = 8, 8  # The way is told at every eighth millisecond.
+PATH_UNIT_PX = 16.0
+FARTHEST_MS = 200  # Presses are told up to this long after the picture.
+BIN_MS = 2
+BINS = FARTHEST_MS // BIN_MS + 1  # The last one means: not that soon.
+NOTED = 2  # The next presses that are told.
+SMOOTH_MS = 7
+APART_MS = 25  # At least, between two presses.
+TAP_MS = 30  # A key stays down at least this long,
+CLEAR_MS = 45  # and never goes down again this shortly before a press.
+
+
+@dataclass(frozen=True)
+class Answer:
+    path: np.ndarray  # [KNOTS, 2], from where the cursor is.
+    press: np.ndarray  # [NOTED, BINS], log odds.
+    keys: np.ndarray  # [KNOTS], log odds that a key is held.
+
+
+def press_ms(odds: np.ndarray, earliest: float) -> float | None:
+    """The likeliest time after the picture, or None if not that soon."""
+    chances = np.exp(odds - odds.max())
+    chances /= chances.sum()
+    if chances[-1] > 0.5:
+        return None
+    soon = chances[:-1]
+    peak = int(np.convolve(soon, np.ones(5), "same").argmax())
+    near = slice(max(0, peak - 4), peak + 5)
+    times = np.arange(len(soon)) * BIN_MS
+    middle = float((soon[near] * times[near]).sum() / soon[near].sum())
+    return max(earliest, middle)
+
+
+def _press_ticks(press: np.ndarray, waited: float) -> list[int]:
+    """Ticks of the plan, which begins `waited` ms after the picture."""
+    first = press_ms(press[0], waited)
+    if first is None:
+        return []
+    second = press_ms(press[1], first + APART_MS)
+    times = [first] if second is None else [first, second]
+    return [round(time - waited) for time in times]
+
+
+def _way(path: np.ndarray, here: complex) -> np.ndarray:
+    """A smooth way through the knots, one point per millisecond."""
+    steps = (path[:, 0] + 1j * path[:, 1]) * PATH_UNIT_PX
+    knots = np.append(0j, steps) + here
+    at = np.arange(KNOTS + 1) * KNOT_MS
+    ticks = np.arange(LENGTH_MS + 2 * KNOT_MS + 1)
+    way = np.interp(ticks, at, knots.real) + 1j * np.interp(
+        ticks, at, knots.imag
+    )
+    beyond = np.maximum(ticks - at[-1], 0)
+    way = way + (knots[-1] - knots[-2]) / KNOT_MS * beyond
+    padded = np.pad(way, SMOOTH_MS // 2, "edge")
+    return np.convolve(padded, np.ones(SMOOTH_MS) / SMOOTH_MS, "valid")
+
+
+class _Fingers:
+    """Decides for every tick whether a key is down."""
+
+    def __init__(self, keys: np.ndarray, due: list[int], journal: Journal):
+        self._wanted = keys > 0
+        self._due = due
+        self._pressed_at = -TAP_MS
+        self.count, self.down = journal.count, journal.held
+
+    def move(self, tick: int) -> None:
+        if self._due and tick >= self._due[0]:
+            self._due.pop(0)
+            self.count += 1
+            self.down, self._pressed_at = True, tick
+        elif tick - self._pressed_at >= TAP_MS:
+            self.down = self._holds(tick)
+
+    def _holds(self, tick: int) -> bool:
+        knot = min(tick // KNOT_MS, KNOTS - 1)
+        if not self._wanted[knot] or self.down:
+            return bool(self._wanted[knot])
+        # Going down without a press of its own must not hit a note early.
+        clear = not self._due or self._due[0] - tick >= CLEAR_MS
+        return knot > 0 and bool(self._wanted[knot - 1]) and clear
+
+
+def carry_out(
+    answer: Answer, captured_ms: float, begin_ms: int, journal: Journal
+) -> list[Command]:
+    """Commands from `begin_ms` on, within the limits of the hand."""
+    here, velocity, acceleration = journal.motion()
+    motion = Motion(here)
+    motion.velocity, motion.acceleration = velocity, acceleration
+    way = _way(answer.path, here)
+    due = _press_ticks(answer.press, begin_ms - captured_ms)
+    fingers = _Fingers(answer.keys, due, journal)
+    commands = []
+    for tick in range(LENGTH_MS):
+        ahead = tick + KNOT_MS
+        speed = (way[ahead + 1] - way[ahead - 1]) / 2
+        motion.step(way[ahead], 1.0, float(KNOT_MS), speed)
+        fingers.move(tick)
+        spot = motion.position
+        commands.append(
+            Command(spot.real, spot.imag, fingers.down, fingers.count)
+        )
+    return commands

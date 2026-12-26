@@ -3,7 +3,7 @@ import re
 import pytest
 
 from osu_vision.commands.pack import pack
-from osu_vision.paths import DETECTOR, RINGS
+from osu_vision.paths import DETECTOR, PLAYER, RINGS
 
 
 @pytest.fixture
@@ -22,13 +22,18 @@ def parts(tmp_path):
         "models/any_name.json",
         "models/another.onnx",
         "models/another.json",
+        "models/third.onnx",
+        "models/third.json",
     ):
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(name)
     return (
-        tmp_path / "models/any_name.onnx",
-        tmp_path / "models/another.onnx",
+        {
+            DETECTOR: tmp_path / "models/any_name.onnx",
+            RINGS: tmp_path / "models/another.onnx",
+            PLAYER: tmp_path / "models/third.onnx",
+        },
         tmp_path / "runtime",
         tmp_path / "packages",
     )
@@ -42,12 +47,11 @@ def test_the_folder_holds_all_that_a_double_click_needs(tmp_path, parts):
     assert len(named) == 2
     for path in named:
         assert (tool / path.replace("\\", "/")).is_file()
-    # The bot looks for its network next to its own code.
+    # The bot looks for its networks next to its own code.
     models = tool / "app/artifacts/models"
-    assert (models / DETECTOR.with_suffix(".onnx").name).is_file()
-    assert (models / DETECTOR.with_suffix(".json").name).is_file()
-    assert (models / RINGS.with_suffix(".onnx").name).is_file()
-    assert (models / RINGS.with_suffix(".json").name).is_file()
+    for network in (DETECTOR, RINGS, PLAYER):
+        assert (models / network.with_suffix(".onnx").name).is_file()
+        assert (models / network.with_suffix(".json").name).is_file()
     assert (tool / "app/src/osu_vision/commands/bot.py").is_file()
     packages = tool / "python/Lib/site-packages"
     assert {path.name for path in packages.iterdir()} == {"cv2", "numpy"}

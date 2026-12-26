@@ -31,6 +31,11 @@ class Pilot:
         self._next_ms: int | None = None  # The first tick still open.
         self._sent_until_ms = 0
 
+    @property
+    def lead_ms(self) -> float:
+        """How early it presses by now."""
+        return self.controller.lead_ms
+
     def plan(
         self, now_ms: float, look: Callable[[], Sight], reaction_ms: float
     ) -> Schedule:

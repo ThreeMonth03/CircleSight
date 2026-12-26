@@ -10,6 +10,7 @@ import argparse
 
 from osu_vision.commands import live
 from osu_vision.modes import PLAYED
+from osu_vision.paths import PLAYER, in_project
 
 
 def main(arguments: list[str]) -> None:
@@ -17,6 +18,12 @@ def main(arguments: list[str]) -> None:
         prog="osu_lab.py play", description=__doc__
     )
     live.add_options(parser, transport="direct", fps=240)
+    parser.add_argument("--player", default=in_project(PLAYER))
+    parser.add_argument(
+        "--rules",
+        action="store_true",
+        help="Let the written rules play instead of the learned player",
+    )
     parser.add_argument(
         "--flashlight",
         action="store_true",
@@ -35,6 +42,8 @@ def main(arguments: list[str]) -> None:
     args = live.parse(parser, arguments)
     thinking = ["--detector", args.detector, "--rings", args.rings]
     thinking.append("--play")
+    if not args.rules:
+        thinking += ["--player", args.player]
     if args.lead_ms is not None:
         thinking += ["--lead-ms", str(args.lead_ms)]
     if args.flashlight:

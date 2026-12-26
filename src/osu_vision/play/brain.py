@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any, Protocol
 
 import numpy as np
 
 from osu_vision.control.command import Schedule
 from osu_vision.control.controller import Controller, Timing
+from osu_vision.control.echo import Lead
 from osu_vision.control.pilot import Pilot
+from osu_vision.learned.mind import Thinker
+from osu_vision.learned.pilot import LearnedPilot
 from osu_vision.perception.perception import FLASHLIGHT, Eyes, Perception
 from osu_vision.play.remembered import Delay
 from osu_vision.play.script import write_schedule
@@ -41,6 +46,36 @@ class Setup:
         return cls(flashlight, lead_ms, True, delay.shift_ms)
 
 
+class Player(Protocol):
+    """Whoever decides what the hands do next."""
+
+    @property
+    def lead_ms(self) -> float: ...
+
+    def plan(
+        self, now_ms: float, look: Callable[[], Any], reaction_ms: float
+    ) -> Schedule: ...
+
+
+def seat(
+    perception: Perception, setup: Setup, learned: Thinker | None
+) -> tuple[Player, Callable[[np.ndarray, float], Any]]:
+    """The player, and what it wants to know about a picture.
+
+    Without a learned one, written rules play.
+    """
+    if learned:
+        lead = Lead(setup.lead_ms, setup.finds_lead, setup.shift_ms)
+        return LearnedPilot(learned, lead, setup.flashlight), perception.read
+    timing = Timing(
+        lead_ms=setup.lead_ms,
+        finds_lead=setup.finds_lead,
+        shift_ms=setup.shift_ms,
+    )
+    controller = Controller(timing, sweeps=setup.flashlight)
+    return Pilot(controller), perception.look
+
+
 class Pace:
     """How long thinking takes on this computer, learnt while playing.
 
@@ -65,24 +100,23 @@ class Brain:
     task = "schedule"
 
     def __init__(
-        self, eyes: Eyes, setup: Setup | None = None, device: str = ""
+        self,
+        eyes: Eyes,
+        setup: Setup | None = None,
+        device: str = "",
+        learned: Thinker | None = None,
     ):
         setup, self.device = setup or Setup(), device
         self.perception = Perception(
             eyes, tracking=FLASHLIGHT if setup.flashlight else None
         )
-        timing = Timing(
-            lead_ms=setup.lead_ms,
-            finds_lead=setup.finds_lead,
-            shift_ms=setup.shift_ms,
-        )
-        self.pilot = Pilot(Controller(timing, sweeps=setup.flashlight))
+        self.pilot, self._look = seat(self.perception, setup, learned)
         self.pace = Pace()
 
     @property
     def lead_ms(self) -> float:
         """How early it presses by now."""
-        return self.pilot.controller.lead_ms
+        return self.pilot.lead_ms
 
     def think(self, shot: Shot) -> Schedule:
         started_ns = time.perf_counter_ns()
@@ -92,7 +126,7 @@ class Brain:
         waited_ms = (shot.sent_ns - shot.captured_ns) / 1e6
         schedule = self.pilot.plan(
             now,
-            lambda: self.perception.look(shot.frame, now),
+            lambda: self._look(shot.frame, now),
             waited_ms + self.pace.allowance_ms,
         )
         self.pace.add((time.perf_counter_ns() - started_ns) / 1e6)

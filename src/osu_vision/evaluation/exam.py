@@ -18,8 +18,7 @@ import numpy as np
 import torch
 
 from osu_vision.control.command import Command
-from osu_vision.control.controller import CENTRE, Controller, Timing
-from osu_vision.control.pilot import Pilot
+from osu_vision.control.controller import CENTRE
 from osu_vision.datasets.beatmap import Chart, load_archive
 from osu_vision.datasets.library import EXAM, WORLD_CUP, entries, read
 from osu_vision.datasets.mods import split_mods, with_mods
@@ -38,15 +37,12 @@ from osu_vision.evaluation.shared_eyes import (
     SharedEyes,
     take_seat,
 )
+from osu_vision.learned.torch_player import TorchPlayer
 from osu_vision.paths import BEATMAPS
-from osu_vision.perception.perception import (
-    FLASHLIGHT,
-    Eyes,
-    Perception,
-    Sight,
-)
+from osu_vision.perception.perception import FLASHLIGHT, Eyes, Perception
 from osu_vision.perception.rhythm import Rhythm
 from osu_vision.perception.ring_network import load_eyes
+from osu_vision.play.brain import Setup, seat
 from osu_vision.play.performer import Performer
 from osu_vision.workers import worker_pool
 
@@ -79,6 +75,7 @@ class Rig:
 
     checkpoint: Path
     rings: Path | None = None
+    player: Path | None = None  # Without one, written rules play.
     seed: int = 0
     seconds: float = 20.0
     # As measured in the first real plays, on an i7-13700K without its GPU.
@@ -313,10 +310,6 @@ class _Hands:
 CLOCK_MS = 10_000.0  # Capture clocks do not start at the chart's zero.
 
 
-def _look(perception: Perception, game: Game, now: float, at: float) -> Sight:
-    return perception.look(game.frame(now), at)
-
-
 def play(case: Case, rig: Rig, eyes: Eyes | None = None) -> dict:
     """Let the policy play one case and return the judged result."""
     cv2.setNumThreads(1)
@@ -326,8 +319,10 @@ def play(case: Case, rig: Rig, eyes: Eyes | None = None) -> dict:
     eyes = eyes or load_eyes(rig.checkpoint, rig.rings, rig.device)
     tracking = FLASHLIGHT if flashlight else None
     perception = Perception(eyes, rhythm, tracking)
-    timing = Timing(lead_ms=rig.lead_ms, finds_lead=True)
-    pilot = Pilot(Controller(timing, sweeps=flashlight))
+    learned = TorchPlayer(rig.player) if rig.player else None
+    pilot, look = seat(
+        perception, Setup(flashlight, rig.lead_ms, True), learned
+    )
     hands = _Hands()
     performer = Performer(hands)
     table = Table.set_up(case, rig)
@@ -345,8 +340,8 @@ def play(case: Case, rig: Rig, eyes: Eyes | None = None) -> dict:
             captured = now + rig.screen_ms + CLOCK_MS
             waited = rng.uniform(0, rig.wait_ms)
             allowed = waited + rig.think_ms + 2 * rig.think_jitter_ms
-            look = partial(_look, perception, game, now, captured)
-            schedule = pilot.plan(captured, look, allowed)
+            seen = partial(look, game.frame(now), captured)
+            schedule = pilot.plan(captured, seen, allowed)
             thought = rng.normal(rig.think_ms, rig.think_jitter_ms)
             arrival = max(arrival, captured + waited + thought)
             pending.append((arrival, schedule))
@@ -362,8 +357,7 @@ def play(case: Case, rig: Rig, eyes: Eyes | None = None) -> dict:
     return {
         "case": case.name,
         **game.report(),
-        "given_up": len(pilot.controller.given_up),
-        "lead_ms": pilot.controller.lead_ms,
+        "lead_ms": pilot.lead_ms,
         "beat_trusted": perception.rhythm.trusted,
     }
 

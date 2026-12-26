@@ -34,6 +34,7 @@ type = "forbidden"
 source_modules = [
     "osu_vision.capture",
     "osu_vision.control",
+    "osu_vision.learned",
     "osu_vision.perception",
     "osu_vision.transport",
     "osu_vision.commands.capture",
@@ -55,7 +56,11 @@ forbidden_modules = [
 id = "pure-decisions"
 name = "Perception and control know nothing about windows or sockets"
 type = "forbidden"
-source_modules = ["osu_vision.control", "osu_vision.perception"]
+source_modules = [
+    "osu_vision.control",
+    "osu_vision.learned",
+    "osu_vision.perception",
+]
 forbidden_modules = ["osu_vision.capture", "osu_vision.transport"]
 
 [[tool.importlinter.contracts]]
@@ -68,7 +73,8 @@ layers = [
     "training | evaluation",
     "datasets",
     "play",
-    "control | capture",
+    "learned | capture",
+    "control",
     "transport",
     "perception",
     "frame | modes | paths | stats | workers",

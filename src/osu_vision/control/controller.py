@@ -15,7 +15,7 @@ from math import cos, inf, pi, sin
 
 from osu_vision.control.ball import Ball, Pace
 from osu_vision.control.command import Command
-from osu_vision.control.echo import Echo
+from osu_vision.control.echo import Lead
 from osu_vision.control.motion import Motion, MotionLimits
 from osu_vision.frame import CENTRE_X, CENTRE_Y
 from osu_vision.perception.perception import Sight
@@ -41,7 +41,6 @@ class Timing:
     # Or find that out while playing, and stay this far away from it.
     finds_lead: bool = False
     shift_ms: float = 0.0
-    lead_step_ms: float = 0.05  # Per picture, so that no rhythm breaks.
     # A key is held at least this long, unless the next press comes first. An
     # unnoticed slider shows its ball by then.
     tap_ms: float = 120.0
@@ -95,8 +94,11 @@ class Controller:
         self.motion = Motion(CENTRE, limits)
         self.presses: list[Press] = []
         self.given_up: list[Track] = []
-        self.lead_ms = self.timing.lead_ms
-        self._echo = Echo()
+        self._lead = Lead(
+            self.timing.lead_ms,
+            self.timing.finds_lead,
+            self.timing.shift_ms,
+        )
         self._last_ms: float | None = None
         self._radius = 18.0
         self._queue: list[Track] = []
@@ -120,19 +122,16 @@ class Controller:
         for track in again[:-1]:
             self._finish(track, now_ms)
         self._radius = sight.radius
-        self._echo.look(now_ms)
-        self._find_lead()
+        self._lead.look(now_ms)
         if sight.spinning:
             self._spinning_until = now_ms + self.timing.spin_on_ms
         if self._ball is not None:
             self._update_ball(self._ball, now_ms, sight.balls)
 
-    def _find_lead(self) -> None:
-        delay_ms, timing = self._echo.delay_ms, self.timing
-        if timing.finds_lead and delay_ms is not None:
-            away = delay_ms + timing.shift_ms - self.lead_ms
-            step = timing.lead_step_ms
-            self.lead_ms += min(max(away, -step), step)
+    @property
+    def lead_ms(self) -> float:
+        """How early it presses by now."""
+        return self._lead.ms
 
     def _update_ball(self, ball: Ball, now_ms, balls: list[Detection]):
         # Next to where it should be by now, or where it was: it may turn.
@@ -179,7 +178,7 @@ class Controller:
         twin = copy(self)
         twin.motion = copy(self.motion)
         twin.presses, twin.given_up = self.presses[-1:], []
-        twin._echo = Echo()
+        twin._lead = self._lead.rehearsal()
         twin._queue = [copy(track) for track in self._queue]
         twin._standing = copy(self._standing)
         twin._pressed = deque(map(copy, self._pressed), self._pressed.maxlen)
@@ -251,7 +250,7 @@ class Controller:
             spot = complex(track.x, track.y)
             others = (abs(spot - complex(t.x, t.y)) for t in self._queue)
             if min(others, default=inf) > self._radius:
-                self._echo.pressed(track, now_ms)
+                self._lead.pressed(track, now_ms)
         if all(track is not other for other in self._pressed):
             self._pressed.append(track)
         self._press_count += 1

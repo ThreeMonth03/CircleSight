@@ -21,7 +21,7 @@ from osu_vision.evaluation.exam import (
     world_cup_cases,
 )
 from osu_vision.evaluation.recordings import score_recordings
-from osu_vision.paths import DETECTOR, RINGS
+from osu_vision.paths import DETECTOR, PLAYER, RINGS
 
 PAPERS = {
     "practice": lambda: CASES,
@@ -32,8 +32,11 @@ PAPERS = {
 
 def _names(args) -> dict:
     """The models without the folders of this computer."""
-    rings = args.rings.name if args.rings else None
-    return {"checkpoint": args.checkpoint.name, "rings": rings}
+    names = {}
+    for what in ("checkpoint", "rings", "player"):
+        path = getattr(args, what)
+        names[what] = path.name if path else None
+    return names
 
 
 def _recordings(args) -> dict:
@@ -64,6 +67,7 @@ def _exam(args) -> dict:
     rig = Rig(
         args.checkpoint,
         args.rings,
+        args.player,
         seed=args.seed,
         seconds=args.seconds,
         device=args.device,
@@ -105,6 +109,14 @@ def main(arguments: list[str]) -> None:
         action="store_const",
         const=None,
         help="Read approach rings with the detector alone",
+    )
+    parser.add_argument("--player", type=Path, default=PLAYER)
+    parser.add_argument(
+        "--rules",
+        dest="player",
+        action="store_const",
+        const=None,
+        help="Let the written rules play instead of the learned player",
     )
     parser.add_argument(
         "--device",
