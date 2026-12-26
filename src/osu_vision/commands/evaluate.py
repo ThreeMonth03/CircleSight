@@ -16,8 +16,11 @@ import torch
 from osu_vision.evaluation.exam import (
     CASES,
     Rig,
+    ladder_cases,
     library_cases,
+    mod_cases,
     sit,
+    value_cases,
     world_cup_cases,
 )
 from osu_vision.evaluation.recordings import score_recordings
@@ -28,6 +31,9 @@ PAPERS = {
     "practice": lambda: CASES,
     "library": library_cases,
     "world-cup": world_cup_cases,
+    "ladder": ladder_cases,
+    "mods": mod_cases,
+    "values": value_cases,
 }
 
 
@@ -135,8 +141,9 @@ def main(arguments: list[str]) -> None:
         "--paper",
         choices=tuple(PAPERS),
         default="practice",
-        help="Generated charts at OD 10 and HP 10, real ones as they are, or "
-        "the pools of the newest osu! World Cup with their mods",
+        help="Generated charts at OD 10 and HP 10; real ones as they are; the "
+        "pools of the newest osu! World Cup; or its charts from 9 to 15 "
+        "stars, with every combination of mods, or at other AR and CS",
     )
     parser.add_argument("--seconds", type=float, default=Rig.seconds)
     parser.add_argument(

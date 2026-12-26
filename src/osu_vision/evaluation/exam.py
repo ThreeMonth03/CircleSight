@@ -18,7 +18,14 @@ import torch
 
 from osu_vision.control.command import Schedule
 from osu_vision.datasets.beatmap import Chart, load_archive
-from osu_vision.datasets.library import EXAM, WORLD_CUP, entries, read
+from osu_vision.datasets.library import (
+    EXAM,
+    LADDER,
+    WORLD_CUP,
+    Entry,
+    entries,
+    read,
+)
 from osu_vision.datasets.mods import split_mods, with_mods
 from osu_vision.datasets.music import drum_onsets, song_onsets
 from osu_vision.datasets.patterns import (
@@ -65,6 +72,8 @@ class Case:
     start_s: float = 0.0  # Real charts only.
     other_skin: bool = False
     mods: str = ""
+    # What a real chart gets in place of its own values.
+    own_values: tuple[tuple[str, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -162,15 +171,74 @@ def library_cases() -> tuple[Case, ...]:
     )
 
 
-def world_cup_cases() -> tuple[Case, ...]:
-    """What the best human players were asked, once each."""
+def _as_listed(part: str) -> tuple[Case, ...]:
     return tuple(
         Case(
             f"{entry.stars:.1f} {entry.name[:24]} {entry.mods}".rstrip(),
             f"#{entry.map}",
             mods=entry.mods,
         )
-        for entry in entries(WORLD_CUP)
+        for entry in entries(part)
+    )
+
+
+def world_cup_cases() -> tuple[Case, ...]:
+    """What the best human players were asked, once each."""
+    return _as_listed(WORLD_CUP)
+
+
+def ladder_cases() -> tuple[Case, ...]:
+    """As many games at 9 stars as at 14: where does the player give in?"""
+    return _as_listed(LADDER)
+
+
+ALL_MODS = tuple(
+    hidden + size + speed + light
+    for hidden in ("", "HD")
+    for size in ("", "HR", "EZ")
+    for speed in ("", "DT", "HT")
+    for light in ("", "FL")
+)
+APPROACH_RATES = 0.0, 3.0, 5.0, 7.0, 9.0, 10.0, 11.0
+CIRCLE_SIZES = 2.0, 3.0, 5.0, 6.0, 7.0, 8.0, 10.0
+
+
+def _spread(count: int) -> tuple[Entry, ...]:
+    """World Cup charts from the easiest to the hardest."""
+    listed = sorted(entries(WORLD_CUP), key=lambda entry: entry.stars)
+    return tuple(
+        listed[i * (len(listed) - 1) // (count - 1)] for i in range(count)
+    )
+
+
+def mod_cases() -> tuple[Case, ...]:
+    """Every combination of mods on the same charts: stars do not tell how
+    hard a chart is to read."""
+    return tuple(
+        Case(
+            f"{entry.stars:.1f} {entry.name[:24]} {mods}".rstrip(),
+            f"#{entry.map}",
+            mods=mods,
+        )
+        for mods in ALL_MODS
+        for entry in _spread(3)
+    )
+
+
+def value_cases() -> tuple[Case, ...]:
+    """The same charts at other approach rates and circle sizes."""
+    values = [{"approach_rate": rate} for rate in APPROACH_RATES]
+    values += [{"circle_size": size} for size in CIRCLE_SIZES]
+    return tuple(
+        Case(
+            " ".join(
+                (entry.name[:24], *(f"{k} {v:g}" for k, v in own.items()))
+            ),
+            f"#{entry.map}",
+            own_values=tuple(own.items()),
+        )
+        for own in values
+        for entry in _spread(3)
     )
 
 
@@ -182,7 +250,7 @@ def _chart(case: Case, rig: Rig, rng: np.random.Generator) -> Chart:
             overall_difficulty=rig.overall_difficulty,
             drain_rate=rig.drain_rate,
         )
-    return with_mods(chart, case.mods)
+    return with_mods(replace(chart, **dict(case.own_values)), case.mods)
 
 
 def _from_library(case: Case, rig: Rig, rng: np.random.Generator) -> Chart:
