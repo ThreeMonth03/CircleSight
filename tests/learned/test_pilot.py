@@ -3,7 +3,7 @@ import pytest
 
 from osu_vision.control.echo import Lead
 from osu_vision.learned.answer import BIN_MS, BINS, KNOTS, NOTED, Answer
-from osu_vision.learned.network import FIRST_PRESS
+from osu_vision.learned.journal import FIRST_PRESS
 from osu_vision.learned.pilot import TAUGHT_DELAY_MS, LearnedPilot
 from osu_vision.perception.perception import Reading
 from osu_vision.perception.reading import Detection

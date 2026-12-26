@@ -41,6 +41,8 @@ from osu_vision.training.loop import (
     Batch,
     Learner,
     Pace,
+    PictureLearner,
+    Recipe,
     StopRequest,
     batch_of,
     checkpoint_path,
@@ -113,7 +115,7 @@ def distract(pixels: np.ndarray, rng: np.random.Generator) -> None:
             clip[:, :, start : start + 3] = frame
 
 
-class Trainer(Learner):
+class Trainer(PictureLearner):
     """The learner of the detector."""
 
     def __init__(self, settings: Settings):
@@ -126,8 +128,10 @@ class Trainer(Learner):
         super().__init__(
             model,
             detector_loss,
-            settings.chunks * (settings.chunk // settings.batch),
-            settings.learning_rate,
+            Recipe(
+                settings.chunks * (settings.chunk // settings.batch),
+                settings.learning_rate,
+            ),
             _comparable(settings),
         )
 

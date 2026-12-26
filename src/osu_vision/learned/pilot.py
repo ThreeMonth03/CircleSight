@@ -14,17 +14,15 @@ import numpy as np
 from osu_vision.control.command import Schedule
 from osu_vision.control.echo import Lead
 from osu_vision.learned.answer import carry_out
-from osu_vision.learned.journal import Journal, Pressed, View
+from osu_vision.learned.journal import Pressed
 from osu_vision.learned.mind import Thinker
-from osu_vision.learned.notes import note_table
+from osu_vision.learned.situation import Situation
 from osu_vision.perception.perception import Reading
 from osu_vision.perception.reading import Detection
 
 # It learned to play with this delay from the game to the picture. When it is
 # longer, the picture is as old as one that was taken earlier.
 TAUGHT_DELAY_MS = 17.0
-USUAL_RADIUS_PX = 18.0
-RADIUS_SHARE = 0.1  # Of every new picture in the radius.
 SAME_PX = 5.0  # A note is seen this close to where it was.
 
 
@@ -46,8 +44,7 @@ class LearnedPilot:
     def __init__(self, player: Thinker, lead: Lead, flashlight: bool = False):
         self._mind = player.begin()
         self._lead = lead
-        self._journal = Journal(flashlight)
-        self._radius = USUAL_RADIUS_PX
+        self._situation = Situation(flashlight)
         self._heads: list[Detection] = []
         self._hits: list[_Hit] = []
 
@@ -63,16 +60,15 @@ class LearnedPilot:
 
         The schedule begins `reaction_ms` later and should arrive by then.
         """
-        journal = self._journal
+        journal = self._situation.journal
         begin, fresh = journal.settle(math.ceil(now_ms + reaction_ms))
         for press in fresh:
             self._watch(press)
         reading = look()
         self._take_in(now_ms, reading.heads)
         captured_ms = now_ms - (self._lead.ms - TAUGHT_DELAY_MS)
-        view = View(captured_ms, begin, reading.spinning, self._radius)
-        table = note_table(reading.heads, reading.balls)
-        answer = self._mind(captured_ms, table, journal.facts(view))
+        table, own = self._situation.read(captured_ms, begin, reading)
+        answer = self._mind(captured_ms, table, own)
         plan = Schedule(begin, carry_out(answer, captured_ms, begin, journal))
         journal.promise(plan)
         return plan
@@ -80,8 +76,6 @@ class LearnedPilot:
     def _take_in(self, now_ms: float, heads: list[Detection]) -> None:
         self._heads = heads
         if heads:
-            middle = float(np.median([head.radius for head in heads]))
-            self._radius += (middle - self._radius) * RADIUS_SHARE
             spots = _spots(heads)
             for hit in self._hits:
                 if np.abs(spots - hit.spot).min() < SAME_PX:
@@ -96,13 +90,14 @@ class LearnedPilot:
         """
         if not self._heads:
             return
+        radius = self._situation.radius
         gaps = np.abs(_spots(self._heads) - press.spot)
         near = [
             head
             for head, gap in zip(self._heads, gaps, strict=True)
-            if gap < 2 * self._radius
+            if gap < 2 * radius
         ]
-        if len(near) == 1 and gaps.min() < self._radius and not near[0].hidden:
+        if len(near) == 1 and gaps.min() < radius and not near[0].hidden:
             hit = _Hit(complex(near[0].x, near[0].y), 0.0)
             self._hits.append(hit)
             self._lead.pressed(hit, press.at_ms)

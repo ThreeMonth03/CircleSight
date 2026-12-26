@@ -18,6 +18,10 @@ LONG_AGO_MS = 1000.0
 UNIT = 32.0  # Of distances and of the wait, to bring them near one.
 RADIUS_UNIT_PX = 28
 FACTS = 8 + 2 * len(BACK_MS) + PRESS_FACTS * PRESSES + 1
+# Columns. Of the places, across and down take turns.
+PLACE, VELOCITY = slice(1, 3), slice(3, 5)
+BACK = slice(8, 8 + 2 * len(BACK_MS))
+FIRST_PRESS = BACK.stop  # Each: how long ago, across, down, whether any.
 KEPT_MS = 400
 STILL_MS = 13  # The latest moments that speed and acceleration come from.
 

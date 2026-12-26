@@ -16,6 +16,9 @@ ALONG_PX = (16, 40, 90)  # Where the way of a slider is told.
 APPROACHES = (-0.2, 1.3)
 LEAST_DOUBT = 1e-3
 MOST_TURNS = 4
+# Columns.
+PLACE, APPROACH, HIDDEN = slice(1, 3), 3, 6
+WAY_POINTS = slice(9, 17)  # Across and down in turn.
 
 
 def note_table(

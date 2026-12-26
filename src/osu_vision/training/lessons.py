@@ -1,0 +1,284 @@
+"""Lessons for the player: SIMULATED games with a teacher looking on.
+
+Sometimes the teacher plays with unsteady hands, sometimes the player itself.
+Whoever plays, the teacher shows at every picture what it would do from there.
+So the player learns from its own mistakes, which no perfect game contains.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+import cv2
+import numpy as np
+import torch
+
+from osu_vision.control.command import Command, Schedule
+from osu_vision.datasets.beatmap import Chart
+from osu_vision.datasets.clips import FAMILY_SHARES
+from osu_vision.datasets.library import draw
+from osu_vision.datasets.mods import split_mods, with_mods
+from osu_vision.datasets.patterns import (
+    EASY,
+    HARD,
+    Difficulty,
+    Level,
+    practice_chart,
+)
+from osu_vision.datasets.stacking import stacked
+from osu_vision.datasets.style import Style, fit_chart, lab_style, sample_style
+from osu_vision.learned.answer import (
+    FARTHEST_MS,
+    KNOT_MS,
+    KNOTS,
+    LENGTH_MS,
+    NOTED,
+    carry_out,
+)
+from osu_vision.learned.journal import Journal
+from osu_vision.learned.situation import Situation
+from osu_vision.learned.torch_player import TorchPlayer
+from osu_vision.perception.perception import FLASHLIGHT, Eyes, Perception
+from osu_vision.simulation.game import Game
+from osu_vision.simulation.session import Delays, Moment, run
+from osu_vision.simulation.shared_eyes import Invitation, take_seat
+from osu_vision.training.teacher import Shake, Teacher, UnsteadyHands
+
+SHOWN_MS = 100  # So far ahead the teacher shows every command.
+FEWEST_NOTES = 4
+SECONDS = 8, 16
+LIBRARY_SHARE, SLOW_LIBRARY_SHARE = 0.65, 0.4  # The rest is generated.
+OWN_SKIN_SHARE = 0.7
+STEADY_SHARE = 0.15  # Of the games of the teacher.
+RATES = 45, 45, 45, 60, 80  # Pictures per second.
+# Hidden is harder to read, and only games contain it, so it comes often.
+MODS = (
+    *("", "", "", "HD", "HD", "HD", "HR", "DT", "DT", "EZ", "HT"),
+    *("HDHR", "HDDT", "HRDT", "HDHRDT", "HDHT", "EZHT", "FL", "FL", "FL"),
+)
+# Few charts of the library are slow, but people play many that are.
+SLOW_SHARE = 0.3
+SLOW_MODS = "", "", "HD", "EZ", "HT", "HR"
+SLOW_FAMILIES = {
+    "jump": 0.15,
+    "slider": 0.4,
+    "extreme slider": 0.08,
+    "mixed": 0.22,
+    "tech": 0.1,
+    "stack": 0.05,
+}
+SLOW_PREEMPT_MS = 690.0
+CALM = Level((65, 140), (50, 200), (12, 30), (60, 200))
+
+Arrays = dict[str, np.ndarray]
+
+
+@dataclass(frozen=True)
+class Job:
+    """Games for one file, made by one worker."""
+
+    output: Path
+    part: str  # Of the library.
+    seed: tuple[int, ...]
+    pictures: int  # At least so many.
+    player: Path | None = None  # Without one, only the teacher plays.
+    player_share: float = 0.0  # Of the games.
+
+
+@dataclass(frozen=True)
+class Page:
+    """One picture, and what the teacher showed from there."""
+
+    when: float
+    table: np.ndarray
+    own: np.ndarray
+    path: np.ndarray  # [KNOTS, 2] pixels from where the cursor is.
+    press: np.ndarray  # [NOTED] ms after the picture, or -1: not that soon.
+    keys: np.ndarray  # [KNOTS] whether a key is held.
+
+
+def write_down(
+    shown: list[Command], captured_ms: float, begin_ms: int, journal: Journal
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """What the player should have answered: path, presses and keys."""
+    here, seen = journal.position, journal.count
+    knots = [shown[KNOT_MS * (k + 1) - 1] for k in range(KNOTS)]
+    path = [[k.x - here.real, k.y - here.imag] for k in knots]
+    times = []
+    for tick, command in enumerate(shown, begin_ms):
+        if command.pressed and command.press != seen:
+            seen = command.press
+            times.append(tick - captured_ms)
+    times = [time for time in times if time < FARTHEST_MS][:NOTED]
+    times += [-1.0] * (NOTED - len(times))
+    return (
+        np.array(path, np.float32),
+        np.array(times, np.float32),
+        np.array([k.pressed for k in knots], np.float32),
+    )
+
+
+class Lesson:
+    """Decides for one game, and writes down every picture of it."""
+
+    def __init__(
+        self,
+        game: Game,
+        eyes: Eyes,
+        rng: np.random.Generator,
+        player: TorchPlayer | None,
+    ):
+        dark = game.light is not None
+        self.pages: list[Page] = []
+        self._game = game
+        self._perception = Perception(
+            eyes, tracking=FLASHLIGHT if dark else None
+        )
+        self._teacher = Teacher(game, dark)
+        self._situation = Situation(dark)
+        self._mind = player.begin() if player else None
+        steady = rng.random() < STEADY_SHARE
+        self._hands = None if steady else UnsteadyHands(Shake(), rng)
+
+    def decide(self, moment: Moment) -> Schedule:
+        captured, journal = moment.captured_ms, self._situation.journal
+        begin, _ = journal.settle(math.ceil(captured + moment.reaction_ms))
+        self._teacher.take_up(moment, begin, journal)
+        frame = self._game.frame(moment.now_ms)
+        reading = self._perception.read(frame, captured)
+        table, own = self._situation.read(captured, begin, reading)
+        shown = self._teacher.show(begin, SHOWN_MS)
+        answer = write_down(shown, captured, begin, journal)
+        self.pages.append(Page(captured, table, own, *answer))
+        if self._mind:
+            told = self._mind(captured, table, own)
+            commands = carry_out(told, captured, begin, journal)
+        elif self._hands:
+            commands = self._hands.carry_out(self._teacher, begin, LENGTH_MS)
+        else:
+            commands = shown[:LENGTH_MS]
+        plan = Schedule(begin, commands)
+        journal.promise(plan)
+        return plan
+
+
+def _excerpt(chart: Chart, seconds: float, rng: np.random.Generator) -> Chart:
+    times = np.array([obj.start_ms for obj in chart.objects])
+    latest = max(times[0], times[-1] - 1000 * seconds)
+    start = rng.choice(times[times <= latest])
+    until = start + 1000 * seconds
+    chosen = [obj for obj in chart.objects if start <= obj.start_ms < until]
+    return replace(chart, objects=chosen)
+
+
+def _real_chart(part: str, slow: bool, rng: np.random.Generator) -> Chart:
+    chart = draw(part, 1, rng)[0]
+    for _ in range(60 if slow else 0):
+        if chart.preempt_ms >= SLOW_PREEMPT_MS:
+            break
+        chart = draw(part, 1, rng)[0]
+    return _excerpt(chart, rng.uniform(*SECONDS), rng)
+
+
+def _generated_chart(slow: bool, rng: np.random.Generator) -> Chart:
+    shares = SLOW_FAMILIES if slow else FAMILY_SHARES
+    chances = np.array(list(shares.values()))
+    family = str(rng.choice(list(shares), p=chances / chances.sum()))
+    any_rate, any_size = rng.random() < 0.3, rng.random() < 0.2
+    rates = (1, 8.5) if slow else (0, 10.3) if any_rate else (8, 10)
+    difficulty = Difficulty(
+        float(rng.uniform(*rates)),
+        float(rng.uniform(*((2, 10) if any_size else (3, 5.5)))),
+    )
+    level = CALM if slow else EASY if rng.random() < 0.4 else HARD
+    seconds = rng.uniform(*SECONDS)
+    return practice_chart(family, rng, seconds, level, difficulty)
+
+
+def sample_game(part: str, rng: np.random.Generator) -> Game:
+    """Any map, mods and look that the player may meet."""
+    slow = rng.random() < SLOW_SHARE
+    calm = slow and rng.random() < 0.5
+    mods = str(rng.choice(SLOW_MODS if calm else MODS))
+    library = SLOW_LIBRARY_SHARE if slow else LIBRARY_SHARE
+    if rng.random() < library:
+        chart = _real_chart(part, slow, rng)
+    else:
+        chart = _generated_chart(slow, rng)
+    chart = with_mods(chart, mods)
+    style = _look(chart, rng)
+    names = split_mods(mods)
+    style = replace(style, hidden="HD" in names)
+    return Game(stacked(fit_chart(chart, style)), style, rng, "FL" in names)
+
+
+def _look(chart: Chart, rng: np.random.Generator) -> Style:
+    if rng.random() < OWN_SKIN_SHARE:
+        return lab_style(rng, chart)
+    return replace(
+        sample_style(rng), preempt=chart.preempt_ms, osu_radius=chart.radius
+    )
+
+
+def _games(job: Job, eyes: Eyes) -> Iterator[list[Page]]:
+    player = TorchPlayer(job.player) if job.player else None
+    number = 0
+    while True:
+        rng = np.random.default_rng((*job.seed, number))
+        number += 1
+        game = sample_game(job.part, rng)
+        if len(game.chart.objects) < FEWEST_NOTES:
+            continue
+        plays = player if rng.random() < job.player_share else None
+        lesson = Lesson(game, eyes, rng, plays)
+        run(game, Delays(fps=float(rng.choice(RATES))), rng, lesson.decide)
+        yield lesson.pages
+
+
+_eyes: Eyes | None = None  # Of this process, once it has taken a seat.
+
+
+def sit_down(invitation: Invitation) -> None:
+    global _eyes
+    _eyes = take_seat(invitation)
+    cv2.setNumThreads(1)
+    torch.set_num_threads(1)
+
+
+def make(job: Job) -> Path:
+    """Fill one file. It is complete or absent."""
+    assert _eyes is not None
+    games, count = [], 0
+    for pages in _games(job, _eyes):
+        games.append(pages)
+        count += len(pages)
+        if count >= job.pictures:
+            break
+    pages = [page for game in games for page in game]
+    arrays = {
+        name: np.stack([getattr(page, name) for page in pages])
+        for name in Page.__dataclass_fields__
+    }
+    arrays["length"] = np.array([len(game) for game in games])
+    job.output.parent.mkdir(parents=True, exist_ok=True)
+    partial = job.output.with_suffix(".partial")
+    with partial.open("wb") as target:
+        np.savez(target, allow_pickle=False, **arrays)
+    partial.replace(job.output)
+    return job.output
+
+
+def make_all(pool, jobs: Iterable[Job], stopped: Callable[[], bool]) -> bool:
+    """Make what is not there yet; return False when asked to stop."""
+    missing = [job for job in jobs if not job.output.is_file()]
+    waiting = [pool.submit(make, job) for job in missing]
+    for work in waiting:
+        work.result()
+        if stopped():
+            for other in waiting:
+                other.cancel()
+            return False
+    return True

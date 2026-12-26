@@ -24,13 +24,9 @@ WAVES_PX = (14.0, 40.0, 120.0, 400.0)
 PER_HEAD = 2 * (len(WAVES_MS) + 2 * len(WAVES_PX))
 WAVES_APPROACH = (0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56)
 WAVES_PLACE_PX = (30.0, 80.0, 200.0, 600.0)
-# Columns of the two tables.
-PLACE, APPROACH = slice(1, 3), 3
-OWN_PLACE = slice(1, 3)
-FIRST_PRESS = journal.FACTS - 1 - journal.PRESSES * journal.PRESS_FACTS
 NOTE_INPUTS = (
     notes.FACTS
-    - APPROACH
+    - notes.APPROACH
     + 2 * len(WAVES_APPROACH)
     + 8  # Kept free.
     + 4 * len(WAVES_PLACE_PX)
@@ -165,16 +161,18 @@ class PlayerNetwork(nn.Module):
         x = torch.cat([self._own(own)[..., None, :], self._notes(table)], -2)
         there = table[..., 0] > 0
         taken = torch.cat([torch.ones_like(there[..., :1]), there], -1)
-        places = torch.cat([own[..., None, OWN_PLACE], table[..., PLACE]], -2)
+        places = torch.cat(
+            [own[..., None, journal.PLACE], table[..., notes.PLACE]], -2
+        )
         return x, taken, places
 
     def _notes(self, table: Tensor) -> Tensor:
-        approach = table[..., APPROACH]
+        approach = table[..., notes.APPROACH]
         free = approach.new_zeros(8).expand(*approach.shape, 8)
         x = self.note(
             torch.cat(
                 [
-                    table[..., APPROACH:],
+                    table[..., notes.APPROACH :],
                     _waves(approach, WAVES_APPROACH),
                     free,
                     _waves(table[..., 1], WAVES_PLACE_PX),
@@ -189,7 +187,7 @@ class PlayerNetwork(nn.Module):
         )
 
     def _own(self, own: Tensor) -> Tensor:
-        presses = own[..., FIRST_PRESS:-1].unflatten(
+        presses = own[..., journal.FIRST_PRESS : -1].unflatten(
             -1, (journal.PRESSES, journal.PRESS_FACTS)
         )
         ago = presses[..., 0]
@@ -199,8 +197,8 @@ class PlayerNetwork(nn.Module):
             torch.cat(
                 [
                     own[..., :1],
-                    own[..., OWN_PLACE] / 128 - 1,
-                    own[..., OWN_PLACE.stop : FIRST_PRESS],
+                    own[..., journal.PLACE] / 128 - 1,
+                    own[..., journal.PLACE.stop : journal.FIRST_PRESS],
                     (presses * units).flatten(-2),
                     _waves(waited_ms, WAVES_MS),
                     _waves(ago, WAVES_MS).flatten(-2),

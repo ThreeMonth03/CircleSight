@@ -60,8 +60,9 @@ from osu_vision.training.detector import (
 )
 from osu_vision.training.loop import (
     Batch,
-    Learner,
     Pace,
+    PictureLearner,
+    Recipe,
     StopRequest,
     batch_of,
     checkpoint_path,
@@ -296,7 +297,7 @@ def mistakes(odds, wanted, weight, close: float) -> tuple[int, int, int]:
     return len(lines), missed, invented
 
 
-class Trainer(Learner):
+class Trainer(PictureLearner):
     """The learner of the ring network."""
 
     def __init__(self, settings: Settings):
@@ -307,8 +308,7 @@ class Trainer(Learner):
         super().__init__(
             RingNetwork().to(settings.device),
             ring_loss,
-            settings.chunks * settings.batches,
-            settings.learning_rate,
+            Recipe(settings.chunks * settings.batches, settings.learning_rate),
             kept,
         )
 

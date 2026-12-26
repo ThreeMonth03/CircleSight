@@ -1,0 +1,87 @@
+import math
+
+import numpy as np
+import pytest
+
+from osu_vision.control.command import Schedule
+from osu_vision.datasets.patterns import EASY, Difficulty, practice_chart
+from osu_vision.datasets.stacking import stacked
+from osu_vision.datasets.style import fit_chart, lab_style
+from osu_vision.learned.answer import LENGTH_MS
+from osu_vision.learned.journal import Journal
+from osu_vision.simulation.game import GREAT, Game
+from osu_vision.simulation.session import CLOCK_MS, Delays, Moment, run
+from osu_vision.training.teacher import Shake, Teacher, UnsteadyHands
+
+
+def a_game(family="mixed", flashlight=False):
+    rng = np.random.default_rng(3)
+    chart = practice_chart(family, rng, 8, EASY, Difficulty(9, 4))
+    style = lab_style(rng, chart)
+    return Game(stacked(fit_chart(chart, style)), style, rng, flashlight)
+
+
+def play(game, shake=None, lost=lambda _now: False):
+    """The teacher plays, except for the pictures that are lost."""
+    teacher, journal = Teacher(game, game.light is not None), Journal()
+    rng = np.random.default_rng(4)
+    hands = UnsteadyHands(shake, rng) if shake else None
+
+    def decide(moment):
+        begin, _ = journal.settle(
+            math.ceil(moment.captured_ms + moment.reaction_ms)
+        )
+        teacher.take_up(moment, begin, journal)
+        if hands:
+            commands = hands.carry_out(teacher, begin, LENGTH_MS)
+        else:
+            commands = teacher.show(begin, LENGTH_MS)
+        if lost(moment.now_ms):
+            stays = commands[0]
+            commands = [stays] * LENGTH_MS
+        plan = Schedule(begin, commands)
+        journal.promise(plan)
+        return plan
+
+    run(game, Delays(), np.random.default_rng(5), decide)
+    return game.report()
+
+
+@pytest.mark.parametrize("family", ["mixed", "stream", "extreme slider"])
+def test_it_plays_nearly_perfectly(family):
+    report = play(a_game(family))
+    assert report["miss"] == 0
+    assert report["accuracy"] > 0.99
+
+
+def test_it_goes_on_from_wherever_the_hands_got_to():
+    """For half a second nothing it says is done; then it recovers."""
+    game = a_game("jump")
+    middle = game.chart.objects[len(game.chart.objects) // 2].start_ms
+    play(game, lost=lambda now: middle < now < middle + 500)
+    times = np.array([obj.start_ms for obj in game.chart.objects])
+    assert (game.results[times < middle] == GREAT).all()
+    assert (game.results[times > middle + 800] == GREAT).all()
+    assert (game.results != GREAT).any()
+
+
+def test_unsteady_hands_make_mistakes_but_not_only():
+    report = play(a_game("jump"), Shake(late=1.0, late_ms=25.0))
+    assert 0.7 < report["accuracy"] < 0.99
+
+
+def test_with_flashlight_it_knows_only_what_the_light_has_shown():
+    game = a_game("jump", flashlight=True)
+    first = game.chart.objects[0]
+    note = game.style.to_pixels((first.x, first.y))
+    now = first.start_ms - 0.5 * game.chart.preempt_ms
+    waiting = []
+    for light in (note + 200, note):
+        game.light = light
+        teacher, journal = Teacher(game, flashlight=True), Journal()
+        begin, _ = journal.settle(int(now + CLOCK_MS) + 40)
+        moment = Moment(now, now + 17 + CLOCK_MS, 23.0)
+        teacher.take_up(moment, begin, journal)
+        waiting.append(len(teacher._queue))
+    assert waiting[0] == 0
+    assert waiting[1] >= 1
