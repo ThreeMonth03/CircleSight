@@ -6,6 +6,7 @@ every kind in a closed loop, where missed notes stay and hit notes vanish.
 
 import argparse
 import json
+import os
 from dataclasses import asdict
 from pathlib import Path
 
@@ -71,7 +72,7 @@ def _exam(args) -> dict:
         drain_rate=args.hp,
     )
     results = []
-    for _, result in sit(PAPERS[args.paper](), [rig], args.workers):
+    for result in sit(PAPERS[args.paper](), rig, args.workers):
         results.append(result)
         print(
             f"{result['case']:32s} {100 * result['accuracy']:5.1f}%"
@@ -111,7 +112,10 @@ def main(arguments: list[str]) -> None:
         default="cuda" if torch.cuda.is_available() else "cpu",
     )
     parser.add_argument(
-        "--workers", type=int, default=8, help="Games at the same time"
+        "--workers",
+        type=int,
+        default=os.cpu_count() or 1,
+        help="Games at the same time; without it, one for each processor",
     )
     parser.add_argument(
         "--paper",
