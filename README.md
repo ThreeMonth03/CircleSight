@@ -115,7 +115,7 @@ $repo = wsl.exe --cd ~ wslpath -w Downloads/osu_clickbot
 .venv/bin/python scripts/osu_lab.py evaluate exam --no-rings          # 不用讀圈器，拿來比較
 ```
 
-模擬考會真的「玩」一場模擬遊戲：沒打到的圓圈會留在畫面上，按錯也會影響下一顆。預設一律用 OD10、HP10 判定，可用 `--od` 與 `--hp` 放寬。**它不是遊玩成績。**
+很多場會同時進行，共用一張顯示卡；電腦不夠力時用 `--workers` 減少場數。模擬考會真的「玩」一場模擬遊戲：沒打到的圓圈會留在畫面上，按錯也會影響下一顆。預設一律用 OD10、HP10 判定，可用 `--od` 與 `--hp` 放寬。**它不是遊玩成績。**
 
 ## 開發
 

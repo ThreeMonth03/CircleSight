@@ -33,8 +33,18 @@ from osu_vision.datasets.patterns import (
 from osu_vision.datasets.stacking import stacked
 from osu_vision.datasets.style import Style, fit_chart, lab_style, sample_style
 from osu_vision.evaluation.game import Game
+from osu_vision.evaluation.shared_eyes import (
+    Invitation,
+    SharedEyes,
+    take_seat,
+)
 from osu_vision.paths import BEATMAPS
-from osu_vision.perception.perception import FLASHLIGHT, Perception, Sight
+from osu_vision.perception.perception import (
+    FLASHLIGHT,
+    Eyes,
+    Perception,
+    Sight,
+)
 from osu_vision.perception.rhythm import Rhythm
 from osu_vision.perception.ring_network import load_eyes
 from osu_vision.play.performer import Performer
@@ -307,13 +317,13 @@ def _look(perception: Perception, game: Game, now: float, at: float) -> Sight:
     return perception.look(game.frame(now), at)
 
 
-def play(case: Case, rig: Rig) -> dict:
+def play(case: Case, rig: Rig, eyes: Eyes | None = None) -> dict:
     """Let the policy play one case and return the judged result."""
     cv2.setNumThreads(1)
     torch.set_num_threads(1)
     rhythm = Rhythm(by_notes=rig.rhythm == "notes")
     flashlight = "FL" in split_mods(case.mods)
-    eyes = load_eyes(rig.checkpoint, rig.rings, rig.device)
+    eyes = eyes or load_eyes(rig.checkpoint, rig.rings, rig.device)
     tracking = FLASHLIGHT if flashlight else None
     perception = Perception(eyes, rhythm, tracking)
     timing = Timing(lead_ms=rig.lead_ms, finds_lead=True)
@@ -358,14 +368,23 @@ def play(case: Case, rig: Rig) -> dict:
     }
 
 
+_eyes: Eyes | None = None  # Of this process, once it has taken a seat.
+
+
+def _sit_down(invitation: Invitation) -> None:
+    global _eyes
+    _eyes = take_seat(invitation)
+
+
 def _play_job(job: tuple[Case, Rig]) -> dict:
-    return play(*job)
+    return play(*job, eyes=_eyes)
 
 
-def sit(cases, rigs: list[Rig], workers: int) -> Iterator[tuple[Rig, dict]]:
-    """Play every case on every rig, several at a time."""
-    jobs = [(case, rig) for rig in rigs for case in cases]
-    with worker_pool(workers) as pool:
-        results = pool.map(_play_job, jobs)
-        for (_, rig), result in zip(jobs, results, strict=True):
-            yield rig, result
+def sit(cases, rig: Rig, workers: int) -> Iterator[dict]:
+    """Play every case, several at a time with the same networks."""
+    networks = rig.checkpoint, rig.rings, rig.device
+    with (
+        SharedEyes(*networks, workers) as shared,
+        worker_pool(workers, _sit_down, shared.invitation) as pool,
+    ):
+        yield from pool.map(_play_job, [(case, rig) for case in cases])
