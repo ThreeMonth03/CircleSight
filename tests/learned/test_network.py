@@ -16,9 +16,9 @@ from osu_vision.learned.torch_player import TorchPlayer
 PICTURES = 6
 
 
-def a_player(folder, depth=2):
+def a_player(folder, depth=2, longest_ms=1e6):
     torch.manual_seed(1)
-    shape = PlayerShape(PER_HEAD, heads=1, depth=depth, pictures=PICTURES)
+    shape = PlayerShape(PER_HEAD, 1, depth, PICTURES, longest_ms)
     network = PlayerNetwork(shape)
     # A new network does not move at all, which would hide differences.
     torch.nn.init.normal_(network.path.weight)
@@ -45,7 +45,9 @@ def play(mind: Mind, game):
     return [mind(float(at), *rest) for at, *rest in zip(*game, strict=True)]
 
 
-def test_picture_by_picture_it_answers_as_in_training(path):
+@pytest.mark.parametrize("longest_ms", [1e6, 70.0])
+def test_picture_by_picture_it_answers_as_in_training(tmp_path, longest_ms):
+    path = a_player(tmp_path, longest_ms=longest_ms)
     times, table, own = a_game(PICTURES)
     answers = play(TorchPlayer(path).begin(), (times, table, own))
     since = torch.from_numpy(times - times[0]).float()
@@ -69,6 +71,19 @@ def test_it_remembers_as_many_pictures_as_it_has_room_for(
     game = a_game(PICTURES + more)
     before = play(player.begin(), game)[-1].press
     game[1][0, :, 3] += 1  # Something else in the very first picture.
+    change = np.abs(play(player.begin(), game)[-1].press - before).max()
+    assert (change > 1e-4) == known
+
+
+@pytest.mark.parametrize(("apart_ms", "known"), [(60.0, True), (90.0, False)])
+def test_with_few_pictures_per_second_it_forgets_by_the_clock(
+    tmp_path, apart_ms, known
+):
+    player = TorchPlayer(a_player(tmp_path, depth=1, longest_ms=250.0))
+    _, table, own = a_game(5)
+    game = apart_ms * np.arange(5), table, own
+    before = play(player.begin(), game)[-1].press
+    table[0, :, 3] += 1  # Four pictures ago.
     change = np.abs(play(player.begin(), game)[-1].press - before).max()
     assert (change > 1e-4) == known
 

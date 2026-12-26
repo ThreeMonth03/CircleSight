@@ -29,7 +29,8 @@ class Room:
 
     depth: int
     heads: int
-    pictures: int
+    pictures: int  # So many earlier ones,
+    longest_ms: float  # but none that is older than this.
     per_head: int
 
 
@@ -41,7 +42,8 @@ class Mind:
         nothing = room.depth, room.heads, 0, room.per_head
         self._keys = np.zeros(nothing, np.float32)
         self._values = np.zeros(nothing, np.float32)
-        self._taken: deque[int] = deque()  # Seats of each picture in there.
+        # When each picture in there was taken, and its number of seats.
+        self._taken: deque[tuple[float, int]] = deque()
         self._first_ms: float | None = None
 
     def __call__(
@@ -49,15 +51,26 @@ class Mind:
     ) -> Answer:
         if self._first_ms is None:
             self._first_ms = captured_ms
+        self._forget(captured_ms)
         when = np.array([captured_ms - self._first_ms], np.float32)
         rows = np.flatnonzero(table[:, 0])
         balls = (rows >= HEADS).astype(np.int64)
         path, press, held, keys, values = self._step(
             when, table[rows], balls, own, self._keys, self._values
         )
-        self._taken.append(1 + len(rows))
-        full = len(self._taken) > self._room.pictures
-        old = self._taken.popleft() if full else 0
-        self._keys = np.concatenate([self._keys[:, :, old:], keys], 2)
-        self._values = np.concatenate([self._values[:, :, old:], values], 2)
+        self._taken.append((captured_ms, 1 + len(rows)))
+        self._keys = np.concatenate([self._keys, keys], 2)
+        self._values = np.concatenate([self._values, values], 2)
         return Answer(path, press, held)
+
+    def _forget(self, now_ms: float) -> None:
+        """Drop the earlier pictures that are too many or too old by now."""
+        seats = 0
+        while self._taken and (
+            len(self._taken) > self._room.pictures
+            or now_ms - self._taken[0][0] > self._room.longest_ms
+        ):
+            seats += self._taken.popleft()[1]
+        if seats:
+            self._keys = self._keys[:, :, seats:]
+            self._values = self._values[:, :, seats:]

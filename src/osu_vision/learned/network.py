@@ -41,7 +41,8 @@ class PlayerShape:
     width: int = 192
     heads: int = 6
     depth: int = 4
-    pictures: int = 160  # How many of them it remembers.
+    pictures: int = 160  # How many of them it remembers, unless they are
+    longest_ms: float = 3400.0  # older: at few pictures per second.
 
 
 def _waves(x: Tensor, lengths: tuple[float, ...]) -> Tensor:
@@ -229,6 +230,9 @@ class PlayerNetwork(nn.Module):
         number = torch.arange(pictures, device=x.device)
         number = number.repeat_interleave(SEATS)
         mask = (number <= number[:, None]) & taken.flatten(1)[:, None]
+        mask = mask & (
+            when[:, :, None] - when[:, None] <= self.shape.longest_ms
+        )
         mask = mask | torch.eye(len(number), dtype=torch.bool, device=x.device)
         x = x.flatten(1, 2)
         for block in self.blocks:

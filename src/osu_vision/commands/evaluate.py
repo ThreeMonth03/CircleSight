@@ -42,7 +42,7 @@ def _names(args) -> dict:
 def _recordings(args) -> dict:
     results = []
     for result in score_recordings(
-        args.checkpoint, args.rings, args.device, args.workers
+        args.checkpoint, args.rings, args.player, args.device, args.workers
     ):
         results.append(result)
         hidden = " no cursor" if result["cursor_hidden"] else ""

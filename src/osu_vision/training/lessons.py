@@ -53,7 +53,7 @@ SECONDS = 8, 16
 LIBRARY_SHARE, SLOW_LIBRARY_SHARE = 0.65, 0.4  # The rest is generated.
 OWN_SKIN_SHARE = 0.7
 STEADY_SHARE = 0.15  # Of the games of the teacher.
-RATES = 45, 45, 45, 60, 80  # Pictures per second.
+RATES = 30, 45, 45, 45, 60, 80, 120  # Pictures per second.
 # Hidden is harder to read, and only games contain it, so it comes often.
 MODS = (
     *("", "", "", "HD", "HD", "HD", "HR", "DT", "DT", "EZ", "HT"),
