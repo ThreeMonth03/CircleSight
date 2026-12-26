@@ -75,7 +75,7 @@ $repo = wsl.exe --cd ~ wslpath -w Downloads/osu_clickbot
 
 ### 訓練
 
-第一次要先下載真實譜面（約 1,500 張的文字檔，不含歌曲）：
+第一次要先下載真實譜面（約 1,900 張的文字檔，不含歌曲）：
 
 ```bash
 .venv/bin/python scripts/osu_lab.py charts
@@ -95,7 +95,7 @@ $repo = wsl.exe --cd ~ wslpath -w Downloads/osu_clickbot
 .venv/bin/python scripts/osu_lab.py train-rings --output artifacts/models/<名稱>.pt
 ```
 
-真實譜面列在 `src/osu_vision/datasets/library.json`：1,375 張拿來訓練，包括 OWC 2020～2025 的圖池、tech 圖和經典滑條圖。考卷用的 42 張和 OWC 2026 圖池從不訓練，而且不和訓練譜面共用任何一首歌。
+真實譜面列在 `src/osu_vision/datasets/library.json`：1,746 張拿來訓練，包括 OWC 2020～2025 的圖池、tech 圖、經典滑條圖、轉盤很多的圖和長連擊的圖。考卷用的 42 張和 OWC 2026 圖池從不訓練，而且不和訓練譜面共用任何一首歌。
 
 第三個模型是玩家。它透過前兩個模型看畫面，在模擬遊戲裡邊玩邊被糾正：
 
