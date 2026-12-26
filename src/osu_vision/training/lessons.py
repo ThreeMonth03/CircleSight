@@ -27,6 +27,7 @@ from osu_vision.datasets.patterns import (
     Difficulty,
     Level,
     practice_chart,
+    with_spinner,
 )
 from osu_vision.datasets.stacking import stacked
 from osu_vision.datasets.style import Style, fit_chart, lab_style, sample_style
@@ -54,6 +55,11 @@ LIBRARY_SHARE, SLOW_LIBRARY_SHARE = 0.65, 0.4  # The rest is generated.
 OWN_SKIN_SHARE = 0.7
 STEADY_SHARE = 0.15  # Of the games of the teacher.
 RATES = 30, 45, 45, 45, 60, 80, 120  # Pictures per second.
+# The rest runs as unevenly as the first real plays of a hard map did, where
+# the game left little of the computer to the player.
+SMOOTH_SHARE = 0.4
+BUSY_RATES = 28.0, 40.0
+SPINNER_SHARE = 0.12  # Of the games; few charts have one.
 # Hidden is harder to read, and only games contain it, so it comes often.
 MODS = (
     *("", "", "", "HD", "HD", "HD", "HR", "DT", "DT", "EZ", "HT"),
@@ -208,6 +214,8 @@ def sample_game(part: str, rng: np.random.Generator) -> Game:
         chart = _real_chart(part, slow, rng)
     else:
         chart = _generated_chart(slow, rng)
+    if rng.random() < SPINNER_SHARE:
+        chart = with_spinner(chart, rng)
     chart = with_mods(chart, mods)
     style = _look(chart, rng)
     names = split_mods(mods)
@@ -223,6 +231,19 @@ def _look(chart: Chart, rng: np.random.Generator) -> Style:
     )
 
 
+def sample_delays(rng: np.random.Generator) -> Delays:
+    """A computer with time to spare, or one that is busy with the game."""
+    if rng.random() < SMOOTH_SHARE:
+        return Delays(fps=float(rng.choice(RATES)))
+    return Delays(
+        fps=float(rng.uniform(*BUSY_RATES)),
+        jitter_ms=float(rng.uniform(4, 12)),
+        wait_ms=float(rng.uniform(20, 40)),
+        think_ms=float(rng.uniform(17, 28)),
+        think_jitter_ms=float(rng.uniform(2, 6)),
+    )
+
+
 def _games(job: Job, eyes: Eyes) -> Iterator[list[Page]]:
     player = TorchPlayer(job.player) if job.player else None
     number = 0
@@ -234,7 +255,7 @@ def _games(job: Job, eyes: Eyes) -> Iterator[list[Page]]:
             continue
         plays = player if rng.random() < job.player_share else None
         lesson = Lesson(game, eyes, rng, plays)
-        run(game, Delays(fps=float(rng.choice(RATES))), rng, lesson.decide)
+        run(game, sample_delays(rng), rng, lesson.decide)
         yield lesson.pages
 
 
