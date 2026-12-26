@@ -19,14 +19,7 @@ from torch.nn import functional
 from osu_vision.datasets.library import EXAM, TRAINING, entries
 from osu_vision.frame import HEIGHT, WIDTH
 from osu_vision.learned import journal, notes
-from osu_vision.learned.answer import (
-    BIN_MS,
-    BINS,
-    KNOT_MS,
-    KNOTS,
-    LENGTH_MS,
-    PATH_UNIT_PX,
-)
+from osu_vision.learned.answer import BIN_MS, BINS, KNOTS, PATH_UNIT_PX
 from osu_vision.learned.network import (
     PlayerNetwork,
     PlayerShape,
@@ -57,10 +50,7 @@ HIDDEN_SHARE = 0.3  # A game with more hidden notes counts as one with HD.
 PRESS_SPREAD_BINS = 0.8
 SOON_MS = 60.0  # Presses this soon after the plan begins are examined.
 RIGHT_MS = 12.0
-# Path, next press, the one after, keys, and presses beside the note.
-WEIGHTS = 0.3, 1.0, 0.3, 0.5, 2.0
-INSIDE = 0.4  # Of the radius: closer to the middle is no better.
-FAR_BESIDE = 4.0  # Radii. Farther off is no worse.
+WEIGHTS = 0.3, 1.0, 0.3, 0.5  # Path, next press, the one after, keys.
 
 
 @dataclass(frozen=True)
@@ -157,7 +147,7 @@ def mirror(part: Arrays, axis: int) -> None:
     part["path"][..., axis] *= -1
 
 
-def player_loss(answer, own, path, press, keys) -> torch.Tensor:
+def player_loss(answer, path, press, keys) -> torch.Tensor:
     """How far the answer is from what the teacher showed."""
     told_path, told_press, told_keys = (part.float() for part in answer)
     # What comes soon is what is carried out, before the next plan is there.
@@ -168,42 +158,8 @@ def player_loss(answer, own, path, press, keys) -> torch.Tensor:
     odds = told_press.log_softmax(-1)
     surprise = -(press_chances(press) * odds).sum(-1).flatten(0, -2).mean(0)
     held = functional.binary_cross_entropy_with_logits(told_keys, keys)
-    aside = beside(told_path * PATH_UNIT_PX, odds[..., 0, :], own, path, press)
-    way = (off.sum(-1) * nearer).mean()
-    parts = way, surprise[0], surprise[1], held, aside
+    parts = (off.sum(-1) * nearer).mean(), surprise[0], surprise[1], held
     return torch.stack(parts) @ off.new_tensor(WEIGHTS)
-
-
-def beside(told_path, odds, own, path, press) -> torch.Tensor:
-    """How far from the note the next press will be, in radii.
-
-    The way and the press can each be nearly right and still miss together,
-    when the key goes down just before the cursor is there. So this asks for
-    both at once: where will the cursor be when the key probably goes down?
-    """
-    waited = own[..., journal.WAITED, None] * journal.UNIT
-    radius = own[..., journal.RADIUS, None] * journal.RADIUS_UNIT_PX
-    due = press[..., :1] - waited
-    known = (press[..., :1] >= 0) & (due >= 0) & (due < LENGTH_MS)
-    note = place_at(path, due)
-    bins = torch.arange(BINS - 1, device=path.device)
-    times = bins * BIN_MS - waited
-    planned = (times >= 0) & (times < LENGTH_MS)
-    off = (place_at(told_path, times) - note).square().sum(-1)
-    radii = off.clamp_min(1e-6).sqrt() / radius
-    aside = (radii - INSIDE).clamp(0, FAR_BESIDE)
-    cost = (odds[..., :-1].exp() * planned * aside).sum(-1, keepdim=True)
-    return (cost * known).sum() / known.sum().clamp_min(1)
-
-
-def place_at(way: torch.Tensor, times: torch.Tensor) -> torch.Tensor:
-    """Where a way of knots is at these ms: [..., KNOTS, 2] at [..., N]."""
-    knots = functional.pad(way, (0, 0, 1, 0))  # It begins at the cursor.
-    at = (times / KNOT_MS).clamp(0, KNOTS)
-    first = at.floor().clamp_max(KNOTS - 1)
-    index = first.long()[..., None].expand(*times.shape, 2)
-    before, after = knots.gather(-2, index), knots.gather(-2, index + 1)
-    return before + (after - before) * (at - first)[..., None]
 
 
 def press_chances(press: torch.Tensor) -> torch.Tensor:
@@ -216,10 +172,9 @@ def press_chances(press: torch.Tensor) -> torch.Tensor:
     return chances / chances.sum(-1, keepdim=True).clamp_min(1e-6)
 
 
-def judge(answer, own, path, press) -> dict[str, float]:
+def judge(answer, waited_ms, path, press) -> dict[str, float]:
     """In words: how good the presses are that come next, and the path."""
     told_path, told_press, _ = (part.float() for part in answer)
-    waited_ms = own[..., journal.WAITED] * journal.UNIT
     chances, first = told_press[..., 0, :].softmax(-1), press[..., 0]
     soon = (first >= 0) & (first - waited_ms < SOON_MS)
     calm = (first < 0) | (first - waited_ms > SOON_MS + 40)
@@ -233,13 +188,6 @@ def judge(answer, own, path, press) -> dict[str, float]:
         "press_missed": (chances[..., -1][soon] > 0.5).float().mean().item(),
         "press_invented": invented.float().mean().item(),
         "path_px": off.median().item(),
-        "press_beside": beside(
-            told_path * PATH_UNIT_PX,
-            told_press[..., 0, :].log_softmax(-1),
-            own,
-            path,
-            press,
-        ).item(),
     }
 
 
@@ -270,7 +218,7 @@ class Trainer(Learner):
         when, table, own, path, press, keys = batch
         with self.half_precision():
             answer = self.model(when, table, own)
-        return player_loss(answer, own, path, press, keys)
+        return player_loss(answer, path, press, keys)
 
     def trained(self) -> PlayerNetwork:
         network = PlayerNetwork(self.chosen.shape)
@@ -285,8 +233,10 @@ class Trainer(Learner):
             when, table, own, path, press, keys = self.on_device(batch)
             with torch.no_grad(), self.half_precision():
                 answer = self.average(when, table, own)
-            losses.append(player_loss(answer, own, path, press, keys).item())
-            found.append(judge(answer, own, path, press))
+            losses.append(player_loss(answer, path, press, keys).item())
+            found.append(
+                judge(answer, own[..., 0] * journal.UNIT, path, press)
+            )
         means = {k: np.mean([one[k] for one in found]) for k in found[0]}
         entry = {"held_out": float(np.mean(losses)), **means}
         return {name: round(float(value), 4) for name, value in entry.items()}

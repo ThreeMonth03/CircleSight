@@ -26,7 +26,6 @@ from osu_vision.training.player import (
     Settings,
     Trainer,
     batches_from,
-    beside,
     judge,
     mirror,
     player_loss,
@@ -186,59 +185,20 @@ def test_what_is_written_down_can_be_carried_out_again():
     assert done[50].x == pytest.approx(shown[50].x, abs=4)
 
 
-def an_answer(path, at_ms, second=BINS - 1):
-    odds = torch.full((1, 1, NOTED, BINS), -9.0)
-    odds[..., 0, round(at_ms / BIN_MS)] = 9
-    odds[..., 1, second] = 9
-    return path / PATH_UNIT_PX, odds, torch.full((1, 1, KNOTS), -9.0)
-
-
-def own_row(waited_ms, radius_px):
-    own = torch.zeros(1, 1, own_facts.FACTS)
-    own[..., own_facts.WAITED] = waited_ms / own_facts.UNIT
-    own[..., own_facts.RADIUS] = radius_px / own_facts.RADIUS_UNIT_PX
-    return own
-
-
 def test_the_loss_is_least_for_the_answer_of_the_teacher():
     path, press = torch.zeros(1, 1, KNOTS, 2), torch.tensor([[[40.0, -1.0]]])
-    own, keys = own_row(20.0, 20.0), torch.zeros(1, 1, KNOTS)
+    keys, held = torch.zeros(1, 1, KNOTS), torch.full((1, 1, KNOTS), -9.0)
 
-    def loss(*answer):
-        return player_loss(an_answer(*answer), own, path, press, keys)
+    def answer(at_ms, second=BINS - 1, aside=0.0):
+        odds = torch.full((1, 1, NOTED, BINS), -9.0)
+        odds[..., 0, round(at_ms / BIN_MS)] = 9
+        odds[..., 1, second] = 9
+        return torch.full((1, 1, KNOTS, 2), aside), odds, held
 
-    right = loss(path, 40)
-    assert right < loss(path, 60)
-    assert right < loss(path, 40, 30)
-    assert right < loss(path + 16, 40)
-    judged = [judge(an_answer(path, at), own, path, press) for at in (40, 60)]
-    assert [one["press_right"] for one in judged] == [1, 0]
-
-
-def test_a_press_before_the_cursor_is_there_costs_more_than_one_after():
-    """The cursor flies to the note, arrives with the press, and stays."""
-    own, press = own_row(0.0, 20.0), torch.tensor([[[32.0, -1.0]]])
-    flight = torch.tensor([20.0, 40, 60, 80, 80, 80, 80, 80])
-    path = torch.stack([flight, torch.zeros(KNOTS)], -1)[None, None]
-
-    def cost(way, at_ms):
-        told, odds, _ = an_answer(way, at_ms)
-        odds = odds[..., 0, :].log_softmax(-1)
-        return beside(told * PATH_UNIT_PX, odds, own, path, press).item()
-
-    assert cost(path, 32) == pytest.approx(0, abs=1e-3)
-    assert cost(path, 40) == pytest.approx(0, abs=1e-3)  # Late, but on it.
-    assert cost(path, 24) == pytest.approx(0.6, abs=0.01)  # One radius off.
-    # A cursor that is late is no harm if the press waits for it.
-    late = torch.cat([torch.zeros(1, 1, 1, 2), path[..., :-1, :]], -2)
-    assert cost(late, 32) > 0.5
-    assert cost(late, 40) == pytest.approx(0, abs=1e-3)
-
-
-def test_no_press_soon_costs_nothing_beside():
-    own, path = own_row(0.0, 20.0), torch.zeros(1, 1, KNOTS, 2)
-    _, odds, _ = an_answer(path, 30)
-    odds = odds[..., 0, :].log_softmax(-1)
-    for never in (-1.0, 150.0):
-        press = torch.tensor([[[never, -1.0]]])
-        assert beside(path + 99, odds, own, path, press) == 0
+    right = player_loss(answer(40), path, press, keys)
+    assert right < player_loss(answer(60), path, press, keys)
+    assert right < player_loss(answer(40, second=30), path, press, keys)
+    assert right < player_loss(answer(40, aside=1.0), path, press, keys)
+    waited = torch.full((1, 1), 20.0)
+    assert judge(answer(40), waited, path, press)["press_right"] == 1
+    assert judge(answer(60), waited, path, press)["press_right"] == 0
