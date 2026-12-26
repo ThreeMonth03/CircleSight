@@ -10,7 +10,6 @@ import torch
 from osu_vision.learned.mind import Mind, Room
 from osu_vision.learned.network import (
     PER_HEAD,
-    SEATS,
     PlayerNetwork,
     Step,
     load_player,
@@ -19,7 +18,7 @@ from osu_vision.learned.network import (
 
 def room_of(network: PlayerNetwork) -> Room:
     shape = network.shape
-    return Room(shape.depth, shape.heads, shape.pictures, SEATS, PER_HEAD)
+    return Room(shape.depth, shape.heads, shape.pictures, PER_HEAD)
 
 
 class TorchPlayer:

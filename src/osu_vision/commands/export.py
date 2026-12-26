@@ -91,17 +91,27 @@ def export_rings(model: RingNetwork, output: Path) -> None:
 def export_player(network: PlayerNetwork, output: Path) -> None:
     """Write one step of the player, which gets its memory every time."""
     room = room_of(network)
-    places = room.pictures * room.seats
-    memory = torch.zeros(room.depth, room.heads, places, room.per_head)
+    memory = torch.zeros(room.depth, room.heads, 40, room.per_head)
     examples = (
         torch.zeros(1),
-        torch.zeros(notes.HEADS + notes.BALLS, notes.FACTS),
+        torch.zeros(3, notes.FACTS),
+        torch.tensor([0, 0, 1]),
         torch.zeros(journal.FACTS),
         memory,
         memory.clone(),
-        torch.zeros(places, dtype=torch.bool),
     )
-    _write(Step(network), examples, output)
+    _write(
+        Step(network),
+        examples,
+        output,
+        input_names=["when", "table", "balls", "own", "keys", "values"],
+        dynamic_axes={
+            "table": {0: "notes"},
+            "balls": {0: "notes"},
+            "keys": {2: "remembered"},
+            "values": {2: "remembered"},
+        },
+    )
     _remember(output, asdict(room))
 
 

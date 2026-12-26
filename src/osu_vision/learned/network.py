@@ -111,7 +111,7 @@ class _Block(nn.Module):
         self,
         x: Tensor,
         turns: Turns,
-        mask: Tensor,
+        mask: Tensor | None = None,
         memory: tuple[Tensor, Tensor] | None = None,
     ) -> tuple[Tensor, Tensor, Tensor]:
         """Also returns the keys and values, for those who come later."""
@@ -158,7 +158,8 @@ class PlayerNetwork(nn.Module):
 
     def embed(self, table: Tensor, own: Tensor):
         """Seats [..., SEATS, width], whether taken, and their places."""
-        x = torch.cat([self._own(own)[..., None, :], self._notes(table)], -2)
+        balls = torch.arange(table.shape[-2], device=table.device)
+        x = self.seats(table, (balls >= notes.HEADS).long(), own)
         there = table[..., 0] > 0
         taken = torch.cat([torch.ones_like(there[..., :1]), there], -1)
         places = torch.cat(
@@ -166,10 +167,15 @@ class PlayerNetwork(nn.Module):
         )
         return x, taken, places
 
+    def seats(self, table: Tensor, balls: Tensor, own: Tensor) -> Tensor:
+        """The player itself, then the notes; `balls` is 1 for slider balls."""
+        rows = self._notes(table) + self.kind[balls]
+        return torch.cat([self._own(own)[..., None, :], rows], -2)
+
     def _notes(self, table: Tensor) -> Tensor:
         approach = table[..., notes.APPROACH]
         free = approach.new_zeros(8).expand(*approach.shape, 8)
-        x = self.note(
+        return self.note(
             torch.cat(
                 [
                     table[..., notes.APPROACH :],
@@ -180,10 +186,6 @@ class PlayerNetwork(nn.Module):
                 ],
                 -1,
             )
-        )
-        head, ball = self.kind[:1], self.kind[1:]
-        return x + torch.cat(
-            [head.expand(notes.HEADS, -1), ball.expand(notes.BALLS, -1)]
         )
 
     def _own(self, own: Tensor) -> Tensor:
@@ -235,27 +237,31 @@ class PlayerNetwork(nn.Module):
 
 
 class Step(nn.Module):
-    """One picture of one game, with the memory handed in and out."""
+    """One picture of one game, with the memory handed in and out.
+
+    Only seats that are taken take part, here and in the memory. Nobody looks
+    at the others, and they would be nine of ten.
+    """
 
     def __init__(self, network: PlayerNetwork):
         super().__init__()
         self.network = network
 
-    def forward(self, when, table, own, keys, values, seen):
+    def forward(self, when, table, balls, own, keys, values):
         """Keys and values are [depth, heads, seats remembered, PER_HEAD]."""
-        x, taken, places = self.network.embed(table[None], own[None])
-        turns = turns_at(when.expand(1, SEATS), places[..., 0], places[..., 1])
-        alone = torch.eye(SEATS, dtype=torch.bool, device=x.device)
-        mask = torch.cat([seen.expand(SEATS, -1), taken | alone], 1)
+        x = self.network.seats(table, balls, own)[None]
+        places = torch.cat([own[None, journal.PLACE], table[:, notes.PLACE]])
+        across, down = places[None, :, 0], places[None, :, 1]
+        turns = turns_at(when.expand(1, x.shape[1]), across, down)
         new_keys, new_values = [], []
         for number, block in enumerate(self.network.blocks):
             memory = keys[number][None], values[number][None]
-            x, key, value = block(x, turns, mask[None, None], memory)
+            x, key, value = block(x, turns, memory=memory)
             new_keys.append(key[0])
             new_values.append(value[0])
         path, press, held = self.network.answer(x[0, 0])
         return (
-            *(path, press, held, taken[0]),
+            *(path, press, held),
             *(torch.stack(new_keys), torch.stack(new_values)),
         )
 
