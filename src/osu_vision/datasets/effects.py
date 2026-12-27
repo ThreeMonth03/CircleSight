@@ -11,6 +11,7 @@ import numpy as np
 LIGHT_MS = 1400.0  # The coloured ring a hit leaves behind.
 BURST_MS = 240.0
 FOLLOW_MS = 180.0
+BODY_FADE_MS = 40.0  # What is left of a slider after its end.
 SNAKE_SHARE = 1 / 3  # Of the approach time; then the whole slider shows.
 # Notes stay darker until they can be hit, which is 400 ms early.
 DIM, DIM_UNTIL_MS, UNDIM_MS = 195 / 255, 400.0, 100.0
@@ -38,6 +39,11 @@ def light(elapsed: float) -> tuple[float, float]:
 def burst(elapsed: float) -> tuple[float, float]:
     """A hit circle swells by 40% while it disappears."""
     return 1 + 0.4 * _slowing(elapsed / BURST_MS), 1 - elapsed / BURST_MS
+
+
+def body_left(ended: float) -> float:
+    """How much of a slider body still shows; `ended` counts from its end."""
+    return float(np.clip(1 - ended / BODY_FADE_MS, 0, 1))
 
 
 def follow_circle(elapsed: float, ended: float) -> tuple[float, float]:

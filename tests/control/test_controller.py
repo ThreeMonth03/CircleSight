@@ -32,6 +32,17 @@ def run(controller, tracks, until, ball_at=lambda now: [], spinning=False):
     return history
 
 
+def presses(shown):
+    """When a key went down. The other one is let go at the same time."""
+    return [
+        t
+        for t in shown
+        if t - 1 in shown
+        and shown[t].pressed
+        and (not shown[t - 1].pressed or shown[t].press > shown[t - 1].press)
+    ]
+
+
 def assert_smooth(history):
     path = np.array([(c.x, c.y) for c in history])
     velocity = np.diff(path, axis=0)
@@ -49,28 +60,23 @@ def test_stream_gets_distinct_on_time_presses_at_each_target():
     )
     for i, press in enumerate(controller.presses):
         assert (press.x, press.y) == pytest.approx((40 + 20 * i, 60), abs=3)
-    pressed = [c.pressed for c in history]
-    rises = [i for i in range(1, 700) if pressed[i] > pressed[i - 1]]
-    assert len(rises) == 5
-    assert history[rises[0]].key != history[rises[1]].key
+    times = presses(dict(enumerate(history)))
+    assert len(times) == 5
+    assert history[times[0]].key != history[times[1]].key
     assert_smooth(history)
 
 
-def test_a_key_let_go_for_a_note_stays_up_when_the_note_is_lost_again():
+def test_a_note_that_is_lost_for_a_moment_is_still_pressed_once():
     first, second = track(100, 60, 100), track(105, 60, 167)
-    controller = Controller()
-    rises, down = [], False
+    controller, history = Controller(), {}
     for now in range(220):
-        # The second one is out of sight just as the key was let go for it.
+        # The second one is out of sight just before its time.
         lost = 156 <= now < 164
         controller.observe(
             now, Sight([first] if lost else [first, second], [], False)
         )
-        command = controller.command(now)
-        if command.pressed and not down:
-            rises.append(now)
-        down = command.pressed
-    assert rises == [100, 167]
+        history[now] = controller.command(now)
+    assert presses(history) == [100, 167]
 
 
 def test_fast_jumps_arrive_without_teleporting():
@@ -154,7 +160,7 @@ def test_lead_compensates_constant_latency():
     assert controller.presses[0].at_ms == pytest.approx(288, abs=1)
 
 
-def test_slider_is_held_and_followed_until_the_ball_disappears():
+def test_slider_is_held_and_followed_to_its_end_and_beyond():
     def ball(now):
         if not 300 < now < 600:
             return []
@@ -164,13 +170,12 @@ def test_slider_is_held_and_followed_until_the_ball_disappears():
 
     notes = [track(60, 80, 300, way=straight(60))]
     history = run(Controller(), notes, 800, ball)
-    assert all(history[now].pressed for now in range(302, 600))
+    assert all(history[now].pressed for now in range(302, 800))
     error = [
         abs(history[now].x - (60 + (now - 300) * 0.2))
         for now in range(360, 595)
     ]
-    assert max(error) < 10  # It trails by half a radius on purpose.
-    assert not history[700].pressed
+    assert max(error) < 6  # It trails a little on purpose.
     assert_smooth(history)
 
 
@@ -192,14 +197,6 @@ def play_live(notes, ball_at, until, blind=()):
             controller.observe(frame_ms, Sight(notes, balls, False))
         shown[now + LEAD_MS] = controller.command(now)
     return shown
-
-
-def rises(shown):
-    return [
-        t
-        for t in shown
-        if t - 1 in shown and shown[t].pressed > shown[t - 1].pressed
-    ]
 
 
 @pytest.mark.parametrize("slides", [1, 2, 3])
@@ -225,7 +222,7 @@ def test_a_slider_is_kept_from_head_to_end_in_real_play(slides):
         assert shown[now].pressed, now - start
         away = np.hypot(shown[now].x - spot.x, shown[now].y - spot.y)
         assert away < follow, now - start
-    assert len(rises(shown)) == 1
+    assert len(presses(shown)) == 1
 
 
 @pytest.mark.parametrize("before", [0.2, 1.2])
@@ -256,7 +253,7 @@ def test_a_fast_slider_is_kept_whatever_came_before(before):
         assert shown[now].pressed, now - start
         away = np.hypot(shown[now].x - spot.x, shown[now].y - spot.y)
         assert away < 2.4 * 18, now - start
-    assert len(rises(shown)) == 3
+    assert len(presses(shown)) == 3
 
 
 def test_the_cursor_waits_at_a_slider_until_its_ball_is_seen():
@@ -275,7 +272,7 @@ def test_a_ball_nobody_expected_is_not_pressed_for_over_the_next_note():
     shown = play_live(
         notes, lambda now: [Detection(66, 80, 1.0)] * (300 < now < 450), 560
     )
-    assert rises(shown) == pytest.approx([300, 520], abs=1)
+    assert presses(shown) == pytest.approx([300, 520], abs=1)
 
 
 def test_spinning_goes_on_between_two_frames():

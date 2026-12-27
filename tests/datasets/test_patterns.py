@@ -70,6 +70,15 @@ def test_an_uneven_pile_changes_its_rhythm_on_one_spot():
     assert 0.1 < changed.mean() < 0.7
 
 
+def test_a_heap_is_made_of_short_sliders_that_lie_on_each_other():
+    chart = practice_chart("heap", np.random.default_rng(3), 60)
+    sliders = [o for o in chart.objects if o.kind == SLIDER]
+    assert len(sliders) > 0.4 * len(chart.objects)
+    assert np.median([o.end_ms - o.start_ms for o in sliders]) < 120
+    _, steps = gaps("heap")
+    assert 8 < np.median(steps) < 60
+
+
 def test_some_practised_charts_do_not_shift_their_stacks():
     chart = practice_chart("stack", np.random.default_rng(4), 10)
     rng = np.random.default_rng(1)

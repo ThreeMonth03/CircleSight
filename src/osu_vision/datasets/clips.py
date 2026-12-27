@@ -40,14 +40,15 @@ SPINNER_SHARE = 0.1  # Charts that get one, on top of those that have some.
 # Crowded charts are the hard ones, so they are drawn more often.
 FAMILY_SHARES = {
     "jump": 0.1,
-    "stream": 0.2,
+    "stream": 0.18,
     "tech": 0.13,
-    "stack": 0.16,
+    "stack": 0.14,
     "pile": 0.05,
     "uneven pile": 0.03,
+    "heap": 0.05,
     "slider": 0.09,
     "extreme slider": 0.06,
-    "mixed": 0.18,
+    "mixed": 0.17,
 }
 MOMENTS_PER_CHART = 5
 SECONDS_PER_CHART = 8.0

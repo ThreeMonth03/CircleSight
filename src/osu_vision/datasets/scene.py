@@ -185,8 +185,11 @@ class Painter:
                 continue
             style, hides = self.style, self._hides(shown)
             alpha = style.alpha_of(max(0, obj.start_ms - self.now), hides)
-            if obj.kind == SLIDER and self.now <= obj.end_ms:
-                self._slider(shown, _body_alpha(obj, self.now, style, hides))
+            if obj.kind == SLIDER:
+                left = effects.body_left((self.now - obj.end_ms) * style.rate)
+                if left > 0:
+                    body = _body_alpha(obj, self.now, style, hides)
+                    self._slider(shown, left * body)
             if alpha > 0 and not self._gone(shown):
                 self._head(shown, alpha)
             if obj.kind == SLIDER and obj.start_ms < self.now:
@@ -223,8 +226,10 @@ class Painter:
 
     def _slider(self, shown, alpha):
         pixels = _visible_path(shown.obj, self.now, self.style)
+        if len(pixels) == 1:  # A line needs two points to be drawn.
+            pixels = np.repeat(pixels, 2, axis=0)
         self._body(shown, pixels, alpha)
-        if len(pixels) < 2:
+        if len(pixels) < 3:
             return
         third = len(pixels) // 3
         for spot in pixels[third :: max(3, third)][:2]:
