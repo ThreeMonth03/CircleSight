@@ -1,10 +1,15 @@
-"""Workers must not stay behind when the main program is killed."""
+"""Workers end with their program and do not get in each other's way."""
 
 import os
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+import cv2
+import torch
+
+from osu_vision.workers import worker_pool
 
 PROGRAM = """
 import os, signal
@@ -44,3 +49,10 @@ def test_workers_end_with_a_killed_program(tmp_path):
         time.sleep(0.05)
     os.kill(worker, 9)
     raise AssertionError("The worker outlived its program")
+
+
+def test_a_worker_uses_one_thread():
+    """Many workers with many threads each would keep each other waiting."""
+    with worker_pool(1) as pool:
+        assert pool.submit(torch.get_num_threads).result(timeout=60) == 1
+        assert pool.submit(cv2.getNumThreads).result(timeout=60) == 1

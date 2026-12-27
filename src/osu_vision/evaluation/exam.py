@@ -12,9 +12,7 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 
-import cv2
 import numpy as np
-import torch
 
 from osu_vision.control.command import Schedule
 from osu_vision.datasets.beatmap import Chart, load_archive
@@ -356,8 +354,6 @@ class Table:
 
 def play(case: Case, rig: Rig, eyes: Eyes | None = None) -> dict:
     """Let the policy play one case and return the judged result."""
-    cv2.setNumThreads(1)
-    torch.set_num_threads(1)
     rhythm = Rhythm(by_notes=rig.rhythm == "notes")
     flashlight = "FL" in split_mods(case.mods)
     eyes = eyes or load_eyes(rig.checkpoint, rig.rings, rig.device)

@@ -11,7 +11,6 @@ from dataclasses import asdict, dataclass
 from functools import partial
 from pathlib import Path
 
-import cv2
 import numpy as np
 import torch
 from torch.nn import functional
@@ -256,7 +255,6 @@ def calibrate_faded(
 
 def _recorded(job: tuple[Arrays, int]) -> Arrays:
     (pixels, target, judged), seed = job
-    cv2.setNumThreads(1)
     rng = np.random.default_rng((12, seed))
     pixels = pixels.copy()
     distract(pixels, rng)

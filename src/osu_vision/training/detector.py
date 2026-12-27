@@ -13,7 +13,6 @@ from dataclasses import asdict, dataclass, field
 from functools import partial
 from pathlib import Path
 
-import cv2
 import numpy as np
 import torch
 
@@ -85,7 +84,6 @@ class Settings:
 
 def render_chunk(job: tuple[str, int, int]) -> Arrays:
     part, count, seed = job
-    cv2.setNumThreads(1)
     rng = np.random.default_rng(seed)
     clips = sample_clips(draw(part, CHARTS_PER_CHUNK, rng), count, rng)
     arrays = _room_for(count, 3 * len(HISTORY_LAGS_MS))

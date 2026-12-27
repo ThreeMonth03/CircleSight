@@ -12,9 +12,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-import cv2
 import numpy as np
-import torch
 
 from osu_vision.control.command import Command, Schedule
 from osu_vision.datasets.beatmap import Chart, approach_rate_for
@@ -299,8 +297,6 @@ _eyes: Eyes | None = None  # Of this process, once it has taken a seat.
 def sit_down(invitation: Invitation) -> None:
     global _eyes
     _eyes = take_seat(invitation)
-    cv2.setNumThreads(1)
-    torch.set_num_threads(1)
 
 
 def make(job: Job) -> Path:

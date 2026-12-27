@@ -6,6 +6,9 @@ from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context, parent_process
 
+import cv2
+import torch
+
 
 def _follow_parent() -> None:
     """Leave the terminal's group, and end when the main program is gone.
@@ -26,6 +29,9 @@ def _follow_parent() -> None:
 
 def _begin(prepare: Callable | None, given: tuple) -> None:
     _follow_parent()
+    # There is a worker for each processor already: more threads only wait.
+    cv2.setNumThreads(1)
+    torch.set_num_threads(1)
     if prepare is not None:
         prepare(*given)
 
