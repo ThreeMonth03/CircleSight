@@ -120,6 +120,7 @@ $repo = wsl.exe --cd ~ wslpath -w Downloads/CircleSight
 .venv/bin/python scripts/osu_lab.py evaluate exam --paper ladder      # 模擬考：開 mod 後 9～15★，每一級 16 局
 .venv/bin/python scripts/osu_lab.py evaluate exam --paper mods        # 模擬考：36 種 mod 組合各 3 局
 .venv/bin/python scripts/osu_lab.py evaluate exam --paper values      # 模擬考：同樣的圖換成 AR0～11、CS2～10
+.venv/bin/python scripts/osu_lab.py evaluate exam --paper piles       # 模擬考：音符完全疊在同一點，有開和沒開 HD
 .venv/bin/python scripts/osu_lab.py evaluate recordings               # 真實錄影
 .venv/bin/python scripts/osu_lab.py evaluate exam --no-rings          # 不用讀圈器，拿來比較
 ```

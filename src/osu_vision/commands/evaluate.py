@@ -19,6 +19,7 @@ from osu_vision.evaluation.exam import (
     ladder_cases,
     library_cases,
     mod_cases,
+    pile_cases,
     sit,
     value_cases,
     world_cup_cases,
@@ -34,6 +35,7 @@ PAPERS = {
     "ladder": ladder_cases,
     "mods": mod_cases,
     "values": value_cases,
+    "piles": pile_cases,
 }
 
 

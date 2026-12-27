@@ -240,6 +240,33 @@ def value_cases() -> tuple[Case, ...]:
     )
 
 
+def pile_cases() -> tuple[Case, ...]:
+    """Notes exactly on each other, which only their fading tells apart."""
+    generated = [
+        Case(
+            f"pile AR{rate:g} {'fast' if hard else 'slow'} {mods}".rstrip(),
+            "pile",
+            hard,
+            rate,
+            mods=mods,
+        )
+        for mods in ("", "HD", "HDHR", "HDDT")
+        # HR makes these 1.4 times as high, but not higher than 10.
+        for rate in ((5.0, 6.0, 7.0) if "HR" in mods else (8.0, 9.0, 9.8))
+        for hard in (True, False)
+    ]
+    real = [
+        Case(
+            f"{entry.stars:.1f} {entry.name[:24]} HD",
+            f"#{entry.map}",
+            mods="HD",
+            own_values=(("stack_leniency", 0.0),),
+        )
+        for entry in entries(EXAM)
+    ]
+    return (*generated, *real)
+
+
 def _chart(case: Case, rig: Rig, rng: np.random.Generator) -> Chart:
     chart = _notes(case, rig, rng)
     if not case.source.startswith("#"):  # Those keep their own values.
