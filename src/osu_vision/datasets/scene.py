@@ -13,7 +13,7 @@ from itertools import pairwise
 import cv2
 import numpy as np
 
-from osu_vision.datasets import drawing, effects
+from osu_vision.datasets import drawing, effects, verdicts
 from osu_vision.datasets.beatmap import SLIDER, SPINNER, Chart, HitObject
 from osu_vision.datasets.labels import Labels, WayAhead
 from osu_vision.datasets.style import OSU_CENTRE, Style
@@ -76,7 +76,8 @@ class Play:
 
     def __init__(self, timeline: Timeline):
         self.gone_ms = np.array(timeline.starts, np.float64)
-        self.missed = np.zeros(len(self.gone_ms), bool)
+        self.results = np.full(len(self.gone_ms), verdicts.GREAT)
+        self.lost_ends = np.zeros(len(self.gone_ms), bool)
         self.holding = True  # Whether sliders are being followed.
         self.first_visible = True  # osu!lazer spares the first note from HD.
 
@@ -122,6 +123,7 @@ class Painter:
             self._follow_points()
         self._after_hits()
         self._objects()
+        self._verdicts()
         self._approach_circles()
         return self.image
 
@@ -164,7 +166,7 @@ class Painter:
         for shown in self.shown:
             hit = self.play.gone_ms[shown.index]
             elapsed = (self.now - hit) * self.style.rate
-            if shown.obj.kind == SPINNER or self.play.missed[shown.index]:
+            if shown.obj.kind == SPINNER or not self.play.results[shown.index]:
                 continue
             if not 0 < elapsed < effects.LIGHT_MS:
                 continue
@@ -176,6 +178,25 @@ class Painter:
             if elapsed < effects.BURST_MS and not self._hides(shown):
                 size, alpha = effects.burst(elapsed)
                 self._head(shown, alpha, size)
+
+    def _verdicts(self):
+        """The marks of past judgements lie on top of the notes."""
+        radius, rate = self.style.radius, self.style.rate
+        for shown in self.shown:
+            obj, index = shown.obj, shown.index
+            if obj.kind == SPINNER or not self._gone(shown):
+                continue
+            result = int(self.play.results[index])
+            if result != verdicts.GREAT or self.skin.shows_great:
+                centre = self.style.to_pixels((obj.x, obj.y))
+                elapsed = (self.now - self.play.gone_ms[index]) * rate
+                verdicts.draw_verdict(
+                    self.image, centre, radius, result, elapsed
+                )
+            if obj.kind == SLIDER and self.play.lost_ends[index]:
+                centre = self.style.to_pixels(obj.position_at(obj.end_ms))
+                elapsed = (self.now - obj.end_ms) * rate
+                verdicts.draw_lost_end(self.image, centre, radius, elapsed)
 
     def _objects(self):
         for shown in reversed(self.shown):
@@ -229,10 +250,8 @@ class Painter:
         if len(pixels) == 1:  # A line needs two points to be drawn.
             pixels = np.repeat(pixels, 2, axis=0)
         self._body(shown, pixels, alpha)
-        if len(pixels) < 3:
-            return
-        third = len(pixels) // 3
-        for spot in pixels[third :: max(3, third)][:2]:
+        for tick in effects.ticks(shown.obj, self.now):
+            spot = self.style.to_pixels(tick)
             drawing.ring(self.image, spot, 1.6, (230,) * 3, -1, alpha)
         for end in _visible_arrows(shown.obj, self.now, self.style):
             self._reverse_arrow(pixels if end else pixels[::-1], alpha)

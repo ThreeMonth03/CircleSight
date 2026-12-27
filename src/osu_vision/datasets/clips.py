@@ -31,10 +31,12 @@ from osu_vision.datasets.scene import (
 )
 from osu_vision.datasets.stacking import perhaps_unshifted, stacked
 from osu_vision.datasets.style import Style, fit_chart, sample_style
+from osu_vision.datasets.verdicts import GREAT, MEH, MISS, OK
 from osu_vision.frame import HEIGHT, HISTORY_LAGS_MS, WIDTH
 
 MENU_SHARE, REAL_CHART_SHARE = 0.06, 0.4
 LIGHT_SHARE, LIGHT_RADIUS = 0.12, (74.0, 135.0)  # The FL mod.
+POOR_SHARE = 0.4  # Pictures of a game that goes badly.
 BREAK_SHARE = 0.06  # Moments with an empty field and only the cursor.
 SPINNER_SHARE = 0.1  # Charts that get one, on top of those that have some.
 # Crowded charts are the hard ones, so they are drawn more often.
@@ -137,10 +139,12 @@ def sample_play(timeline: Timeline, rng: np.random.Generator) -> Play:
     play = Play(timeline)
     count = len(play.gone_ms)
     play.gone_ms += rng.normal(0, 7, count)
-    if rng.random() < 0.3:
-        late = rng.random(count) < 0.3
+    if rng.random() < POOR_SHARE:
+        late = rng.random(count) < rng.uniform(0.1, 0.8)
         play.gone_ms[late] += rng.uniform(0, 130, int(late.sum()))
-        play.missed = late & (rng.random(count) < 0.5)
+        marks = rng.choice((OK, MEH, MISS), count, p=(0.45, 0.2, 0.35))
+        play.results = np.where(late, marks, GREAT)
+        play.lost_ends = rng.random(count) < 0.3
     play.holding = rng.random() < 0.7
     play.first_visible = rng.random() < 0.8
     return play

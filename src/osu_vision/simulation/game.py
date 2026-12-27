@@ -17,11 +17,12 @@ from osu_vision.datasets.beatmap import SLIDER, SPINNER, Chart, HitObject
 from osu_vision.datasets.interface import Interface
 from osu_vision.datasets.scene import Painter, Play, Timeline
 from osu_vision.datasets.style import OSU_CENTRE, Style
+from osu_vision.datasets.verdicts import GREAT, MEH, MISS, OK
 from osu_vision.frame import CENTRE_X, CENTRE_Y
 from osu_vision.simulation.health import Health
 
 CENTRE = np.array([CENTRE_X, CENTRE_Y])
-GREAT, OK, MEH, MISS, WAITING = 300, 100, 50, 0, -1
+WAITING = -1  # Not judged yet.
 TOO_EARLY_MS = 400.0  # A press before this is ignored, not a miss.
 TAIL = 150  # What a kept slider end adds, as in lazer.
 FOLLOW_RADII = 2.4
@@ -70,6 +71,7 @@ class Game:
         self.play = Play(self.timeline)
         self.play.gone_ms[:] = np.inf
         self.play.holding = False
+        self.play.lost_ends[:] = True  # Until they are kept.
         count = len(chart.objects)
         self.results = np.full(count, WAITING)
         self.errors = np.full(count, np.nan)
@@ -146,7 +148,7 @@ class Game:
     def _judge(self, index: int, now: float, result: int) -> None:
         self.results[index] = result
         self.play.gone_ms[index] = now
-        self.play.missed[index] = result == MISS
+        self.play.results[index] = result
         self.combo = self.combo + 1 if result else 0
         self.health.judged(index, result, now)
 
@@ -217,6 +219,7 @@ class Game:
                 holding = True
                 if now >= obj.end_ms - TAIL_EARLY_MS and not hold.tail_kept:
                     hold.tail_kept = True
+                    self.play.lost_ends[shown.index] = False
                     self.health.tail_kept(now)
         self.play.holding = holding
 

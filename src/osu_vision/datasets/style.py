@@ -34,14 +34,16 @@ class Skin:
     thickness: float = 0.11
     approach_thickness: float = 0.07
     # The slider border lies between these radii; the body is lit inside.
-    border: tuple[float, float] = (0.95, 0.79)
+    # From `LegacySliderBody` of the game: 59 / 64, and 1 - 0.1875.
+    border: tuple[float, float] = (0.922, 0.8125)
     shade: int = 6
     glow: int = 38
     tinted_body: bool = False
     digit_size: float = 0.75  # 0 hides the numbers.
-    lights: bool = True  # Coloured rings that hits leave behind.
+    lights: bool = False  # Coloured rings that hits leave behind.
     follow_circle: float = 1.7  # Radii; 0 hides it.
     follow_points: bool = True
+    shows_great: bool = False  # Many skins leave a 300 without a mark.
     # In osu! pixels. The lab skin shows a small dot in an empty field.
     spinner_dot: float = 8.0
     disc: float = 0.0
@@ -123,6 +125,7 @@ def _skin(rng: np.random.Generator) -> Skin:
         lights=rng.random() < 0.8,
         follow_circle=(rng.random() < 0.75) * rng.uniform(1.4, 2.4),
         follow_points=rng.random() < 0.7,
+        shows_great=rng.random() < 0.25,
         spinner_dot=float(rng.choice([8.0, rng.uniform(5, 24)])),
         disc=(rng.random() < 0.4) * rng.uniform(50, 200),
         disc_shade=int(rng.integers(20, 200)),
