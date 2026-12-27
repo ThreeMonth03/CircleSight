@@ -34,6 +34,9 @@ def parse(arguments: list[str]) -> argparse.Namespace:
     )
     parser.add_argument("--rings", help="Reader of crowded approach rings")
     parser.add_argument(
+        "--player", type=Path, help="Without one, written rules play"
+    )
+    parser.add_argument(
         "--play",
         action="store_true",
         help="Answer with commands for the Windows half to carry out",
@@ -60,6 +63,7 @@ def load(args) -> Policy:
     if args.play:
         import torch
 
+        from osu_vision.learned.torch_player import TorchPlayer
         from osu_vision.perception.ring_network import load_eyes
         from osu_vision.play.brain import Brain, Setup
         from osu_vision.play.remembered import Delay
@@ -67,7 +71,8 @@ def load(args) -> Policy:
         device = "cuda" if torch.cuda.is_available() else "cpu"
         eyes = load_eyes(args.detector, args.rings, device)
         setup = Setup.with_lead(args.lead_ms, args.flashlight, Delay())
-        return Brain(eyes, setup, device)
+        learned = TorchPlayer(args.player) if args.player else None
+        return Brain(eyes, setup, device, learned)
     if args.detector:
         from osu_vision.transport.planner import Planner
 
@@ -81,6 +86,7 @@ def open_recorder(args, policy: Policy) -> Recorder | None:
     metadata = {
         "context": args.context,
         "checkpoint": args.detector,
+        "player": str(args.player) if args.player else "written rules",
         "action_applied": args.play,
         "metadata_columns": METADATA_COLUMNS,
         "inference_inputs": "pixels_and_onset_strengths",

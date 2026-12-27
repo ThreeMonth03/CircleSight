@@ -13,7 +13,6 @@ from dataclasses import asdict, dataclass, field
 from functools import partial
 from pathlib import Path
 
-import cv2
 import numpy as np
 import torch
 
@@ -49,6 +48,8 @@ from osu_vision.training.loop import (
     Batch,
     Learner,
     Pace,
+    PictureLearner,
+    Recipe,
     StopRequest,
     batch_of,
     checkpoint_path,
@@ -83,7 +84,6 @@ class Settings:
 
 def render_chunk(job: tuple[str, int, int]) -> Arrays:
     part, count, seed = job
-    cv2.setNumThreads(1)
     rng = np.random.default_rng(seed)
     clips = sample_clips(draw(part, CHARTS_PER_CHUNK, rng), count, rng)
     arrays = _room_for(count, 3 * len(HISTORY_LAGS_MS))
@@ -143,7 +143,7 @@ def distract(pixels: np.ndarray, rng: np.random.Generator) -> None:
             clip[:, :, start : start + 3] = frame
 
 
-class Trainer(Learner):
+class Trainer(PictureLearner):
     """The learner of the detector."""
 
     def __init__(self, settings: Settings):
@@ -156,8 +156,10 @@ class Trainer(Learner):
         super().__init__(
             model,
             detector_loss,
-            settings.chunks * (settings.chunk // settings.batch),
-            settings.learning_rate,
+            Recipe(
+                settings.chunks * (settings.chunk // settings.batch),
+                settings.learning_rate,
+            ),
             _comparable(settings),
         )
 

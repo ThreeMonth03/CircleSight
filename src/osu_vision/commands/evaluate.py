@@ -6,6 +6,7 @@ every kind in a closed loop, where missed notes stay and hit notes vanish.
 
 import argparse
 import json
+import os
 from dataclasses import asdict
 from pathlib import Path
 
@@ -15,30 +16,40 @@ import torch
 from osu_vision.evaluation.exam import (
     CASES,
     Rig,
+    ladder_cases,
     library_cases,
+    mod_cases,
     sit,
+    value_cases,
     world_cup_cases,
 )
 from osu_vision.evaluation.recordings import score_recordings
-from osu_vision.paths import DETECTOR, RINGS
+from osu_vision.paths import DETECTOR, PLAYER, RINGS
+from osu_vision.simulation.session import Delays
 
 PAPERS = {
     "practice": lambda: CASES,
     "library": library_cases,
     "world-cup": world_cup_cases,
+    "ladder": ladder_cases,
+    "mods": mod_cases,
+    "values": value_cases,
 }
 
 
 def _names(args) -> dict:
     """The models without the folders of this computer."""
-    rings = args.rings.name if args.rings else None
-    return {"checkpoint": args.checkpoint.name, "rings": rings}
+    names = {}
+    for what in ("checkpoint", "rings", "player"):
+        path = getattr(args, what)
+        names[what] = path.name if path else None
+    return names
 
 
 def _recordings(args) -> dict:
     results = []
     for result in score_recordings(
-        args.checkpoint, args.rings, args.device, args.workers
+        args.checkpoint, args.rings, args.player, args.device, args.workers
     ):
         results.append(result)
         hidden = " no cursor" if result["cursor_hidden"] else ""
@@ -63,15 +74,17 @@ def _exam(args) -> dict:
     rig = Rig(
         args.checkpoint,
         args.rings,
+        args.player,
         seed=args.seed,
         seconds=args.seconds,
         device=args.device,
+        delays=Delays(fps=args.fps),
         rhythm=args.rhythm,
         overall_difficulty=args.od,
         drain_rate=args.hp,
     )
     results = []
-    for _, result in sit(PAPERS[args.paper](), [rig], args.workers):
+    for result in sit(PAPERS[args.paper](), rig, args.workers):
         results.append(result)
         print(
             f"{result['case']:32s} {100 * result['accuracy']:5.1f}%"
@@ -105,27 +118,48 @@ def main(arguments: list[str]) -> None:
         const=None,
         help="Read approach rings with the detector alone",
     )
+    parser.add_argument("--player", type=Path, default=PLAYER)
+    parser.add_argument(
+        "--rules",
+        dest="player",
+        action="store_const",
+        const=None,
+        help="Let the written rules play instead of the learned player",
+    )
     parser.add_argument(
         "--device",
         choices=("cuda", "cpu"),
         default="cuda" if torch.cuda.is_available() else "cpu",
     )
     parser.add_argument(
-        "--workers", type=int, default=8, help="Games at the same time"
+        "--workers",
+        type=int,
+        default=os.cpu_count() or 1,
+        help="Games at the same time; without it, one for each processor",
     )
     parser.add_argument(
         "--paper",
         choices=tuple(PAPERS),
         default="practice",
-        help="Generated charts at OD 10 and HP 10, real ones as they are, or "
-        "the pools of the newest osu! World Cup with their mods",
+        help="Generated charts at OD 10 and HP 10; real ones as they are; the "
+        "pools of the newest osu! World Cup; or its charts from 9 to 15 "
+        "stars, with every combination of mods, or at other AR and CS",
     )
     parser.add_argument("--seconds", type=float, default=Rig.seconds)
     parser.add_argument(
         "--seed", type=int, default=0, help="Another seed is another exam"
     )
     parser.add_argument(
-        "--rhythm", choices=("off", "notes", "sound"), default=Rig.rhythm
+        "--fps",
+        type=float,
+        default=Delays.fps,
+        help="Pictures per second, as a slower or faster computer has them",
+    )
+    parser.add_argument(
+        "--rhythm",
+        choices=("off", "notes", "sound"),
+        default=Rig.rhythm,
+        help="Help the written rules with a beat; needs --rules",
     )
     parser.add_argument(
         "--od",
@@ -136,6 +170,8 @@ def main(arguments: list[str]) -> None:
     parser.add_argument("--hp", type=float, default=Rig.drain_rate)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args(arguments)
+    if args.rhythm != "off" and args.player:
+        parser.error("Only the written rules can use a rhythm: add --rules")
     report = _recordings(args) if args.source == "recordings" else _exam(args)
     if args.output:
         text = json.dumps({"gameplay": False, **report}, indent=2)

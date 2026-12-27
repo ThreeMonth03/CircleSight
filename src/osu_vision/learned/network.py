@@ -1,0 +1,298 @@
+"""A player with a memory: a transformer over the notes of the last pictures.
+
+Every note of every picture is a seat, and so is the player itself. Time and
+place enter as rotations by real milliseconds and pixels, and turn the values
+too: what a note said 400 ms ago arrives turned by those 400 ms.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+
+import torch
+from torch import Tensor, nn
+from torch.nn import functional as F
+
+from osu_vision.learned import journal, notes
+from osu_vision.learned.answer import BINS, KNOTS, NOTED
+
+TASK = "player"
+SEATS = 1 + notes.HEADS + notes.BALLS  # The player itself comes first.
+# Rotations at the start of a head: by time, across and down.
+WAVES_MS = (24.0, 60.0, 150.0, 400.0, 1000.0, 2600.0, 7000.0, 20000.0)
+WAVES_PX = (14.0, 40.0, 120.0, 400.0)
+PER_HEAD = 2 * (len(WAVES_MS) + 2 * len(WAVES_PX))
+WAVES_APPROACH = (0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56)
+WAVES_PLACE_PX = (30.0, 80.0, 200.0, 600.0)
+NOTE_INPUTS = (
+    notes.FACTS
+    - notes.APPROACH
+    + 2 * len(WAVES_APPROACH)
+    + 8  # Kept free.
+    + 4 * len(WAVES_PLACE_PX)
+)
+OWN_INPUTS = journal.FACTS + 2 * len(WAVES_MS) * (1 + journal.PRESSES)
+
+Turns = tuple[Tensor, Tensor]
+# Keys and values [H, seats, PER_HEAD], and which of these seats are taken.
+Memory = tuple[Tensor, Tensor, Tensor]
+
+
+@dataclass(frozen=True)
+class PlayerShape:
+    width: int = 192
+    heads: int = 6
+    depth: int = 4
+    pictures: int = 160  # How many of them it remembers, unless they are
+    longest_ms: float = 3400.0  # older: at few pictures per second.
+
+
+def _waves(x: Tensor, lengths: tuple[float, ...]) -> Tensor:
+    turn = x[..., None] * (2 * torch.pi / x.new_tensor(lengths))
+    return torch.cat([turn.sin(), turn.cos()], -1)
+
+
+def turns_at(times: Tensor, across: Tensor, down: Tensor) -> Turns:
+    """The rotation that belongs to a time and place."""
+    wide = times.new_tensor(WAVES_PX)
+    turn = torch.cat(
+        [
+            times[..., None] / times.new_tensor(WAVES_MS),
+            across[..., None] / wide,
+            down[..., None] / wide,
+        ],
+        -1,
+    )
+    turn = (turn - turn.floor()) * 2 * torch.pi
+    return turn.cos()[:, None], turn.sin()[:, None]
+
+
+def _rotate(x: Tensor, turns: Turns, back: bool = False) -> Tensor:
+    """Turn `x` [..., B, H, N, PER_HEAD] by turns [B, 1, N, PER_HEAD / 2]."""
+    cos, sin = turns
+    a, b = x.split(PER_HEAD // 2, -1)
+    if back:
+        return torch.cat([a * cos + b * sin, b * cos - a * sin], -1)
+    return torch.cat([a * cos - b * sin, a * sin + b * cos], -1)
+
+
+def _attend(query: Tensor, key: Tensor, value: Tensor, memory: Memory):
+    """Look at the memory and at the present, without joining the two.
+
+    The memory is large, and a copy of it takes longer than this.
+    """
+    keys, values, taken = memory
+    before = query @ keys.transpose(-1, -2)
+    before = before.masked_fill(~taken, -torch.inf)
+    now = query @ key.transpose(-1, -2)
+    weights = (torch.cat([before, now], -1) / PER_HEAD**0.5).softmax(-1)
+    seats = keys.shape[1]
+    return weights[..., :seats] @ values + weights[..., seats:] @ value
+
+
+class _RMSNorm(nn.Module):
+    """As in PyTorch, whose own cannot be exported."""
+
+    def __init__(self, width: int):
+        super().__init__()
+        self.weight = nn.Parameter(torch.ones(width))
+
+    def forward(self, x: Tensor) -> Tensor:
+        least = torch.finfo(x.dtype).eps
+        return x * self.weight / (x.square().mean(-1, True) + least).sqrt()
+
+
+class _Block(nn.Module):
+    def __init__(self, width: int, heads: int):
+        super().__init__()
+        self.heads = heads
+        self.n1, self.n2 = _RMSNorm(width), _RMSNorm(width)
+        self.qkv = nn.Linear(width, 3 * width, bias=False)
+        self.out = nn.Linear(width, width, bias=False)
+        self.mlp = nn.Sequential(
+            nn.Linear(width, 4 * width),
+            nn.GELU(),
+            nn.Linear(4 * width, width),
+        )
+
+    def _split(self, x: Tensor, turns: Turns) -> tuple[Tensor, ...]:
+        """Query, key and value, each [B, H, N, PER_HEAD]."""
+        joined = self.qkv(self.n1(x))
+        parts = joined.unflatten(-1, (3, self.heads, PER_HEAD))
+        turned = _rotate(parts.permute(2, 0, 3, 1, 4), turns)
+        return turned.to(joined.dtype).unbind()
+
+    def forward(
+        self,
+        x: Tensor,
+        turns: Turns,
+        mask: Tensor | None = None,
+        memory: Memory | None = None,
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        """Also returns the keys and values, for those who come later."""
+        query, key, value = self._split(x, turns)
+        if memory is None:
+            found = F.scaled_dot_product_attention(
+                query, key, value, attn_mask=mask
+            )
+        else:
+            found = _attend(query, key, value, memory)
+        found = _rotate(found, turns, back=True)
+        x = x + self.out(found.transpose(1, 2).flatten(2))
+        return x + self.mlp(self.n2(x)), key, value
+
+
+class PlayerNetwork(nn.Module):
+    def __init__(self, shape: PlayerShape | None = None):
+        super().__init__()
+        self.shape = shape = shape or PlayerShape()
+        width = shape.width
+        if width != shape.heads * PER_HEAD:
+            raise ValueError(f"The width must be {PER_HEAD} for every head")
+        self.note = self._reader(NOTE_INPUTS, width)
+        self.own = self._reader(OWN_INPUTS, width)
+        self.kind = nn.Parameter(torch.randn(2, width) * 0.02)
+        self.blocks = nn.ModuleList(
+            _Block(width, shape.heads) for _ in range(shape.depth)
+        )
+        self.norm = _RMSNorm(width)
+        self.path = nn.Linear(width, 2 * KNOTS)
+        self.keys = nn.Linear(width, KNOTS)
+        self.press = nn.Linear(width, NOTED * BINS)
+        nn.init.zeros_(self.path.weight)
+        nn.init.zeros_(self.path.bias)
+
+    @staticmethod
+    def _reader(inputs: int, width: int) -> nn.Sequential:
+        return nn.Sequential(
+            nn.Linear(inputs, 2 * width),
+            nn.GELU(),
+            nn.Linear(2 * width, width),
+        )
+
+    def embed(self, table: Tensor, own: Tensor):
+        """Seats [..., SEATS, width], whether taken, and their places."""
+        balls = torch.arange(table.shape[-2], device=table.device)
+        x = self.seats(table, (balls >= notes.HEADS).long(), own)
+        there = table[..., 0] > 0
+        taken = torch.cat([torch.ones_like(there[..., :1]), there], -1)
+        places = torch.cat(
+            [own[..., None, journal.PLACE], table[..., notes.PLACE]], -2
+        )
+        return x, taken, places
+
+    def seats(self, table: Tensor, balls: Tensor, own: Tensor) -> Tensor:
+        """The player itself, then the notes; `balls` is 1 for slider balls."""
+        rows = self._notes(table) + self.kind[balls]
+        return torch.cat([self._own(own)[..., None, :], rows], -2)
+
+    def _notes(self, table: Tensor) -> Tensor:
+        approach = table[..., notes.APPROACH]
+        free = approach.new_zeros(8).expand(*approach.shape, 8)
+        return self.note(
+            torch.cat(
+                [
+                    table[..., notes.APPROACH :],
+                    _waves(approach, WAVES_APPROACH),
+                    free,
+                    _waves(table[..., 1], WAVES_PLACE_PX),
+                    _waves(table[..., 2], WAVES_PLACE_PX),
+                ],
+                -1,
+            )
+        )
+
+    def _own(self, own: Tensor) -> Tensor:
+        presses = own[..., journal.FIRST_PRESS : -1].unflatten(
+            -1, (journal.PRESSES, journal.PRESS_FACTS)
+        )
+        ago = presses[..., 0]
+        units = presses.new_tensor([1 / journal.LONG_AGO_MS, 1, 1, 1])
+        waited_ms = own[..., 0] * journal.UNIT
+        return self.own(
+            torch.cat(
+                [
+                    own[..., :1],
+                    own[..., journal.PLACE] / 128 - 1,
+                    own[..., journal.PLACE.stop : journal.FIRST_PRESS],
+                    (presses * units).flatten(-2),
+                    _waves(waited_ms, WAVES_MS),
+                    _waves(ago, WAVES_MS).flatten(-2),
+                    own[..., -1:],  # Whether there is Flashlight.
+                ],
+                -1,
+            )
+        )
+
+    def answer(self, x: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+        """Path, presses and keys, from the seat of the player itself."""
+        x = self.norm(x)
+        path = self.path(x).unflatten(-1, (KNOTS, 2))
+        return path, self.press(x).unflatten(-1, (NOTED, BINS)), self.keys(x)
+
+    def forward(self, times: Tensor, table: Tensor, own: Tensor):
+        """Whole games at once, every picture seeing only earlier ones.
+
+        `times` [B, T] in ms count from the first picture of each game.
+        """
+        x, taken, places = self.embed(table, own)
+        batch, pictures = times.shape
+        when = times[..., None].expand(-1, -1, SEATS).flatten(1)
+        places = places.flatten(1, 2)
+        turns = turns_at(when, places[..., 0], places[..., 1])
+        number = torch.arange(pictures, device=x.device)
+        number = number.repeat_interleave(SEATS)
+        mask = (number <= number[:, None]) & taken.flatten(1)[:, None]
+        mask = mask & (
+            when[:, :, None] - when[:, None] <= self.shape.longest_ms
+        )
+        mask = mask | torch.eye(len(number), dtype=torch.bool, device=x.device)
+        x = x.flatten(1, 2)
+        for block in self.blocks:
+            x, _, _ = block(x, turns, mask[:, None])
+        return self.answer(x.view(batch, pictures, SEATS, -1)[:, :, 0])
+
+
+class Step(nn.Module):
+    """One picture of one game, with the memory handed in and out.
+
+    Only seats that are taken take part, here and in the memory. Nobody looks
+    at the others, and they would be nine of ten.
+    """
+
+    def __init__(self, network: PlayerNetwork):
+        super().__init__()
+        self.network = network
+
+    def forward(self, when, table, balls, own, taken, *memory):
+        """The memory: the keys of every block, then the values of each."""
+        x = self.network.seats(table, balls, own)[None]
+        places = torch.cat([own[None, journal.PLACE], table[:, notes.PLACE]])
+        across, down = places[None, :, 0], places[None, :, 1]
+        turns = turns_at(when.expand(1, x.shape[1]), across, down)
+        new_keys, new_values = [], []
+        for number, block in enumerate(self.network.blocks):
+            keys = memory[number]
+            values = memory[number + len(self.network.blocks)]
+            x, key, value = block(x, turns, memory=(keys, values, taken))
+            new_keys.append(key[0])
+            new_values.append(value[0])
+        path, press, held = self.network.answer(x[0, 0])
+        return (
+            *(path, press, held),
+            *(torch.stack(new_keys), torch.stack(new_values)),
+        )
+
+
+def save_player(path, network: PlayerNetwork) -> None:
+    facts = {"task": TASK, "shape": asdict(network.shape)}
+    torch.save({"model": network.state_dict(), **facts}, path)
+
+
+def load_player(path, device) -> PlayerNetwork:
+    checkpoint = torch.load(path, map_location=device, weights_only=True)
+    if checkpoint.get("task") != TASK:
+        raise ValueError(f"{path} is not a {TASK} checkpoint")
+    network = PlayerNetwork(PlayerShape(**checkpoint["shape"])).to(device)
+    network.load_state_dict(checkpoint["model"])
+    return network.eval()

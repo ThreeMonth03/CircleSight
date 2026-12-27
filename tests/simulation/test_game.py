@@ -10,8 +10,7 @@ from osu_vision.datasets.beatmap import (
     HitObject,
 )
 from osu_vision.datasets.style import lab_style
-from osu_vision.evaluation.exam import Case, Rig, Table
-from osu_vision.evaluation.game import GREAT, MISS, OK, WAITING, Game
+from osu_vision.simulation.game import GREAT, MISS, OK, WAITING, Game
 
 
 def game_of(*objects):
@@ -109,12 +108,6 @@ def test_only_whole_turns_count_on_a_spinner():
 def test_a_faster_song_asks_for_the_same_turns_per_minute():
     assert spin(160, speed=1.5)["great"] == 1
     assert spin(80, speed=1.5)["miss"] == 1
-
-
-def test_every_exam_is_the_same_for_everyone(tmp_path):
-    case, rig = Case("mixed", "mixed"), Rig(tmp_path / "unused.pt")
-    first, second = (Table.set_up(case, rig) for _ in range(2))
-    assert np.array_equal(first.game.frame(5000), second.game.frame(5000))
 
 
 @pytest.mark.parametrize(

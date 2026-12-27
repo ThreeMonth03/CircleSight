@@ -23,6 +23,7 @@ COMMANDS = {
     "label": "WSL: label Auto recordings from their charts",
     "train": "WSL: train the object detector",
     "train-rings": "WSL: train the network that reads approach rings",
+    "train-player": "WSL: train the player, which decides what to do",
     "export": "WSL: turn the networks into files for Windows",
     "evaluate": "WSL: score the networks offline",
 }

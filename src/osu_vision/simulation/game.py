@@ -17,8 +17,8 @@ from osu_vision.datasets.beatmap import SLIDER, SPINNER, Chart, HitObject
 from osu_vision.datasets.interface import Interface
 from osu_vision.datasets.scene import Painter, Play, Timeline
 from osu_vision.datasets.style import OSU_CENTRE, Style
-from osu_vision.evaluation.health import Health
 from osu_vision.frame import CENTRE_X, CENTRE_Y
+from osu_vision.simulation.health import Health
 
 CENTRE = np.array([CENTRE_X, CENTRE_Y])
 GREAT, OK, MEH, MISS, WAITING = 300, 100, 50, 0, -1
@@ -65,7 +65,7 @@ class Game:
         flashlight: bool = False,
     ):
         self.chart, self.style = chart, style
-        self._light = CENTRE.copy() if flashlight else None
+        self.light = CENTRE.copy() if flashlight else None
         self.timeline, self.interface = Timeline(chart), Interface(rng)
         self.play = Play(self.timeline)
         self.play.gone_ms[:] = np.inf
@@ -92,15 +92,25 @@ class Game:
 
     def frame(self, now: float) -> np.ndarray:
         image = Painter(self.timeline, now, self.style, self.play).paint()
-        if self._light is not None:
+        if self.light is not None:
             radius = self.light_radius * self.style.scale
             dimmed = self.play.holding and self.timeline.slides(now)
-            drawing.spotlight(image, self._light, radius, dimmed)
+            drawing.spotlight(image, self.light, radius, dimmed)
         self.interface.draw(image)
         if self._last is not None:
             point = np.array([self._last.x, self._last.y])
             drawing.cursor(image, point, self._trail(point))
         return self.interface.finish(image)
+
+    def lasting(self, now: float) -> list[tuple[int, HitObject]]:
+        """The sliders and spinners that go on at this moment."""
+        first = max(0, self._next - 3)
+        around = self.chart.objects[first : self._next + 40]
+        return [
+            (index, obj)
+            for index, obj in enumerate(around, first)
+            if obj.start_ms <= now < obj.end_ms
+        ]
 
     @property
     def light_radius(self) -> float:
@@ -127,9 +137,9 @@ class Game:
         if pressed:
             self._press(now, spot)
         elapsed = min(now - self._last_ms, 20.0)
-        if self._light is not None:
-            gap = np.array([command.x, command.y]) - self._light
-            self._light += gap * min(1.0, LIGHT_PER_MS * elapsed)
+        if self.light is not None:
+            gap = np.array([command.x, command.y]) - self.light
+            self.light += gap * min(1.0, LIGHT_PER_MS * elapsed)
         self._keep(now, spot, command.pressed, elapsed)
         self._last, self._last_ms = command, now
 

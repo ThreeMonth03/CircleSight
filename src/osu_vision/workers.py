@@ -2,8 +2,12 @@
 
 import os
 import threading
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context, parent_process
+
+import cv2
+import torch
 
 
 def _follow_parent() -> None:
@@ -23,8 +27,25 @@ def _follow_parent() -> None:
     threading.Thread(target=watch, daemon=True).start()
 
 
-def worker_pool(workers: int) -> ProcessPoolExecutor:
-    """Processes started afresh, so they inherit no CUDA state."""
+def _begin(prepare: Callable | None, given: tuple) -> None:
+    _follow_parent()
+    # There is a worker for each processor already: more threads only wait.
+    cv2.setNumThreads(1)
+    torch.set_num_threads(1)
+    if prepare is not None:
+        prepare(*given)
+
+
+def worker_pool(
+    workers: int, prepare: Callable | None = None, *given
+) -> ProcessPoolExecutor:
+    """Processes started afresh, so they inherit no CUDA state.
+
+    Each first calls `prepare` with what is `given`.
+    """
     return ProcessPoolExecutor(
-        workers, mp_context=get_context("spawn"), initializer=_follow_parent
+        workers,
+        mp_context=get_context("spawn"),
+        initializer=_begin,
+        initargs=(prepare, given),
     )

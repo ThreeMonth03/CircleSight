@@ -31,6 +31,15 @@ class Sight:
 
 
 @dataclass(frozen=True)
+class Reading:
+    """What the networks see in one frame, without any memory."""
+
+    heads: list[Detection]
+    balls: list[Detection]
+    spinning: bool
+
+
+@dataclass(frozen=True)
 class Eyes:
     """The trained networks: one finds notes, one reads crowded rings."""
 
@@ -72,7 +81,8 @@ class Perception:
         for time_ms, strength in zip(times_ms, strengths, strict=True):
             self.rhythm.beats.add(time_ms, strength)
 
-    def look(self, frame: np.ndarray, now_ms: float) -> Sight:
+    def read(self, frame: np.ndarray, now_ms: float) -> Reading:
+        """What is there, for a player with a memory of its own."""
         if self._last_ms is not None and not 0 < now_ms - self._last_ms < 1000:
             self._forget()
         self._last_ms = now_ms
@@ -82,10 +92,17 @@ class Perception:
         )
         if self._ring_eye:
             heads = self._ring_eye.look(heads, pixels)
-        tracks = self.tracker.update(now_ms, heads)
+        return Reading(heads, balls, spinning)
+
+    def look(self, frame: np.ndarray, now_ms: float) -> Sight:
+        """What is there and when to hit it."""
+        reading = self.read(frame, now_ms)
+        tracks = self.tracker.update(now_ms, reading.heads)
         self._use_rhythm(now_ms)
         tracks.sort(key=lambda t: t.due_ms)
-        return Sight(tracks, balls, spinning, self.tracker.radius)
+        return Sight(
+            tracks, reading.balls, reading.spinning, self.tracker.radius
+        )
 
     def _use_rhythm(self, now_ms: float) -> None:
         for track in self.tracker.tracks:

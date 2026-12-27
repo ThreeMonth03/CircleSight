@@ -8,14 +8,20 @@ x + iy: this runs for every millisecond, and small arrays are ten times slower.
 
 from __future__ import annotations
 
+from cmath import rect
 from dataclasses import dataclass
-from math import sqrt
+from math import pi, sqrt
+
+from osu_vision.frame import CENTRE_X, CENTRE_Y
 
 # Shorter plans than this would ask for accelerations no limit allows.
 SHORTEST_PLAN_MS = 8.0
 # Of a minimum-jerk move over distance 1 in time 1.
 PEAK_ACCELERATION, PEAK_SPEED = 5.77, 1.875
 BRAKING_SHARE = 0.8  # Keep some acceleration for corrections.
+CENTRE = complex(CENTRE_X, CENTRE_Y)
+# On a spinner. This is about 460 turns per minute, where OD 10 asks for 225.
+TURN_MS, TURN_RADIUS_PX, TURN_AHEAD_MS = 130.0, 28.0, 20.0
 
 
 @dataclass(frozen=True)
@@ -80,6 +86,12 @@ class Motion:
         self.velocity = shorten(previous + change, self.limits.speed_px_ms)
         self.acceleration = (self.velocity - previous) / elapsed_ms
         self.position += (previous + self.velocity) / 2 * elapsed_ms
+
+    def turn(self, now_ms: float, elapsed_ms: float) -> None:
+        """Go round the middle of the playfield, as a spinner asks for."""
+        rate = 2 * pi / TURN_MS
+        arm = rect(TURN_RADIUS_PX, rate * (now_ms + TURN_AHEAD_MS) % (2 * pi))
+        self.step(CENTRE + arm, elapsed_ms, TURN_AHEAD_MS, 1j * rate * arm)
 
     def _not_away(
         self, wanted: complex, goal: complex, goal_velocity: complex

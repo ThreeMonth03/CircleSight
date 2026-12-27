@@ -7,11 +7,10 @@
 ## 運作方式
 
 ```text
-Windows 擷取視窗 → 288×224 畫面 → CNN 找物件 → 追蹤縮圈、推算時機 → 排出接下來 60 毫秒的游標與按鍵 → Windows 照表操作
-        └ 遊戲聲音 → 鼓點 → 節拍 ─────────────────┘ 微調時機（可關閉）
+Windows 擷取視窗 → 288×224 畫面 → CNN 找物件 → 玩家：看過去 160 張的讀數，排出接下來 64 毫秒的游標與按鍵 → Windows 照表操作
 ```
 
-模型與測試結果見 [docs/detector.md](docs/detector.md)。
+看畫面的模型見 [docs/detector.md](docs/detector.md)，決定動作的玩家見 [docs/player.md](docs/player.md)。玩家有學來的和手寫規則兩種，手寫規則可以再聽音樂節拍微調時機。
 
 ## 安裝
 
@@ -31,7 +30,7 @@ make install
 
 ### 做成一個資料夾，點兩下就能用
 
-不需要 WSL，也不需要另外安裝 Python。先把兩個模型轉成 Windows 能跑的檔案：
+不需要 WSL，也不需要另外安裝 Python。先把三個模型轉成 Windows 能跑的檔案：
 
 ```bash
 .venv/bin/python scripts/osu_lab.py export
@@ -60,7 +59,7 @@ $repo = wsl.exe --cd ~ wslpath -w Downloads/CircleSight
 
 3. 30 秒內切回遊戲，開始要打的譜面。
 
-按 `Esc`、切換視窗或時間到就會停止。開 FL 模組時加上 `--flashlight`。結果在 `artifacts/runs/<時間>/`。
+按 `Esc`、切換視窗或時間到就會停止。開 FL 模組時加上 `--flashlight`；加上 `--rules` 就改用手寫規則。結果在 `artifacts/runs/<時間>/`。
 
 ### 只觀察
 
@@ -96,7 +95,13 @@ $repo = wsl.exe --cd ~ wslpath -w Downloads/CircleSight
 .venv/bin/python scripts/osu_lab.py train-rings --output artifacts/models/<名稱>.pt
 ```
 
-真實譜面列在 `src/osu_vision/datasets/library.json`：1,746 張拿來訓練，包括 OWC 2020～2025 的圖池、tech 圖、經典滑條圖、轉盤很多的圖和長連擊的圖。考卷用的 42 張和 OWC 2026 圖池從不訓練，而且不和訓練譜面共用任何一首歌。
+真實譜面列在 `src/osu_vision/datasets/library.json`：2,195 張拿來訓練，包括 OWC 2020～2025 的圖池、tech 圖、經典滑條圖、轉盤很多的圖、長連擊的圖，以及 449 張 8.5～13.5★ 的難圖。考卷用的 42 張和 OWC 2026 圖池從不訓練，而且不和訓練譜面共用任何一首歌。
+
+第三個模型是玩家。它透過前兩個模型看畫面，在模擬遊戲裡邊玩邊被糾正：
+
+```bash
+.venv/bin/python scripts/osu_lab.py train-player --output artifacts/models/<名稱>.pt
+```
 
 練習譜由程式產生，涵蓋跳躍、連打、技術、疊圖、滑條、極端滑條與混合。新的 Auto 錄影要先標記：
 
@@ -108,14 +113,18 @@ $repo = wsl.exe --cd ~ wslpath -w Downloads/CircleSight
 
 ```bash
 .venv/bin/python scripts/osu_lab.py evaluate exam --seed 7            # 模擬考：各類譜面與模組
-.venv/bin/python scripts/osu_lab.py evaluate exam --rhythm sound      # 加上聲音
+.venv/bin/python scripts/osu_lab.py evaluate exam --rules             # 換手寫規則來打
+.venv/bin/python scripts/osu_lab.py evaluate exam --rules --rhythm sound   # 再加上聲音
 .venv/bin/python scripts/osu_lab.py evaluate exam --paper library     # 模擬考：42 張沒練過的真實譜面
 .venv/bin/python scripts/osu_lab.py evaluate exam --paper world-cup   # 模擬考：OWC 2026 的 125 張圖
+.venv/bin/python scripts/osu_lab.py evaluate exam --paper ladder      # 模擬考：開 mod 後 9～15★，每一級 16 局
+.venv/bin/python scripts/osu_lab.py evaluate exam --paper mods        # 模擬考：36 種 mod 組合各 3 局
+.venv/bin/python scripts/osu_lab.py evaluate exam --paper values      # 模擬考：同樣的圖換成 AR0～11、CS2～10
 .venv/bin/python scripts/osu_lab.py evaluate recordings               # 真實錄影
 .venv/bin/python scripts/osu_lab.py evaluate exam --no-rings          # 不用讀圈器，拿來比較
 ```
 
-模擬考會真的「玩」一場模擬遊戲：沒打到的圓圈會留在畫面上，按錯也會影響下一顆。預設一律用 OD10、HP10 判定，可用 `--od` 與 `--hp` 放寬。**它不是遊玩成績。**
+很多場會同時進行，共用一張顯示卡；電腦不夠力時用 `--workers` 減少場數。模擬考會真的「玩」一場模擬遊戲：沒打到的圓圈會留在畫面上，按錯也會影響下一顆。預設一律用 OD10、HP10 判定，可用 `--od` 與 `--hp` 放寬。**它不是遊玩成績。**
 
 ## 開發
 
@@ -135,5 +144,6 @@ make format
 | [STYLE.md](STYLE.md) | 寫法與每項檢查 |
 | [SECURITY.md](SECURITY.md) | 帳號、個人資料與外部檔案的規則 |
 | [docs/tool.md](docs/tool.md) | 打包後的工具怎麼用 |
-| [docs/detector.md](docs/detector.md) | 現行模型、結果與限制 |
+| [docs/detector.md](docs/detector.md) | 看畫面的模型、結果與限制 |
+| [docs/player.md](docs/player.md) | 決定動作的玩家、怎麼學、結果 |
 | [docs/measurements/](docs/measurements/) | 有日期的效能量測 |

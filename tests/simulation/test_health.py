@@ -1,7 +1,7 @@
 import pytest
 
 from osu_vision.datasets.beatmap import CIRCLE, SPINNER, Chart, HitObject
-from osu_vision.evaluation.health import Health
+from osu_vision.simulation.health import Health
 
 
 def health_of(drain_rate, count=40, spinner=False):

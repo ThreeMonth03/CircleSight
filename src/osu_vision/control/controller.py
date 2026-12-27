@@ -11,18 +11,15 @@ from collections import deque
 from copy import copy
 from dataclasses import dataclass
 from itertools import pairwise
-from math import cos, inf, pi, sin
+from math import inf, pi, sin
 
 from osu_vision.control.ball import Ball, Pace
 from osu_vision.control.command import Command
-from osu_vision.control.echo import Echo
-from osu_vision.control.motion import Motion, MotionLimits
-from osu_vision.frame import CENTRE_X, CENTRE_Y
+from osu_vision.control.echo import Lead
+from osu_vision.control.motion import CENTRE, Motion, MotionLimits
 from osu_vision.perception.perception import Sight
 from osu_vision.perception.reading import Detection
 from osu_vision.perception.tracker import Track
-
-CENTRE = complex(CENTRE_X, CENTRE_Y)
 
 
 @dataclass(frozen=True)
@@ -41,7 +38,6 @@ class Timing:
     # Or find that out while playing, and stay this far away from it.
     finds_lead: bool = False
     shift_ms: float = 0.0
-    lead_step_ms: float = 0.05  # Per picture, so that no rhythm breaks.
     # A key is held at least this long, unless the next press comes first. An
     # unnoticed slider shows its ball by then.
     tap_ms: float = 120.0
@@ -60,7 +56,6 @@ class Timing:
     # The game asks for the last 36 ms only once. The end is never known to the
     # millisecond, so the ball is let go well inside of them.
     tail_early_ms: float = 10.0
-    spin_period_ms: float = 130.0
     spin_on_ms: float = 150.0  # After the last sight of a spinner.
     sweep_until_ms: float = 250.0  # With FL, look around until then.
     sweep_period_ms: float = 650.0
@@ -75,7 +70,6 @@ class Aim:
     stream_gap_ms: float = 140.0
     ball_jump_px: float = 45.0
     ball_slack: float = 0.5  # Trail it by this much, in circle radii.
-    spin_radius_px: float = 28.0
     sweep_px: tuple[float, float] = (85.0, 62.0)
 
 
@@ -95,8 +89,11 @@ class Controller:
         self.motion = Motion(CENTRE, limits)
         self.presses: list[Press] = []
         self.given_up: list[Track] = []
-        self.lead_ms = self.timing.lead_ms
-        self._echo = Echo()
+        self._lead = Lead(
+            self.timing.lead_ms,
+            self.timing.finds_lead,
+            self.timing.shift_ms,
+        )
         self._last_ms: float | None = None
         self._radius = 18.0
         self._queue: list[Track] = []
@@ -120,19 +117,16 @@ class Controller:
         for track in again[:-1]:
             self._finish(track, now_ms)
         self._radius = sight.radius
-        self._echo.look(now_ms)
-        self._find_lead()
+        self._lead.look(now_ms)
         if sight.spinning:
             self._spinning_until = now_ms + self.timing.spin_on_ms
         if self._ball is not None:
             self._update_ball(self._ball, now_ms, sight.balls)
 
-    def _find_lead(self) -> None:
-        delay_ms, timing = self._echo.delay_ms, self.timing
-        if timing.finds_lead and delay_ms is not None:
-            away = delay_ms + timing.shift_ms - self.lead_ms
-            step = timing.lead_step_ms
-            self.lead_ms += min(max(away, -step), step)
+    @property
+    def lead_ms(self) -> float:
+        """How early it presses by now."""
+        return self._lead.ms
 
     def _update_ball(self, ball: Ball, now_ms, balls: list[Detection]):
         # Next to where it should be by now, or where it was: it may turn.
@@ -179,7 +173,7 @@ class Controller:
         twin = copy(self)
         twin.motion = copy(self.motion)
         twin.presses, twin.given_up = self.presses[-1:], []
-        twin._echo = Echo()
+        twin._lead = self._lead.rehearsal()
         twin._queue = [copy(track) for track in self._queue]
         twin._standing = copy(self._standing)
         twin._pressed = deque(map(copy, self._pressed), self._pressed.maxlen)
@@ -251,7 +245,7 @@ class Controller:
             spot = complex(track.x, track.y)
             others = (abs(spot - complex(t.x, t.y)) for t in self._queue)
             if min(others, default=inf) > self._radius:
-                self._echo.pressed(track, now_ms)
+                self._lead.pressed(track, now_ms)
         if all(track is not other for other in self._pressed):
             self._pressed.append(track)
         self._press_count += 1
@@ -330,11 +324,7 @@ class Controller:
 
     def _spin(self, now_ms, elapsed):
         self._press_until = now_ms + 20
-        ahead = 20.0
-        rate = 2 * pi / self.timing.spin_period_ms
-        angle = rate * (now_ms + ahead)
-        arm = self.aim.spin_radius_px * complex(cos(angle), sin(angle))
-        self.motion.step(CENTRE + arm, elapsed, ahead, 1j * rate * arm)
+        self.motion.turn(now_ms, elapsed)
 
     def _sweep(self, now_ms, elapsed):
         """Pass the light over the whole field to find the next notes."""

@@ -8,6 +8,7 @@ CHARTS = ROOT / "data/charts"
 CALIBRATION = ROOT / "data/calibration"
 CAPTURED = ROOT / "data/captured"
 LABELED = ROOT / "data/labeled"
+LESSONS = ROOT / "data/lessons"
 MODELS = ROOT / "artifacts/models"
 REPORTS = ROOT / "artifacts/reports"
 PREVIEWS = ROOT / "artifacts/previews"
@@ -17,6 +18,7 @@ BOT_SETTINGS = ROOT / "artifacts/bot.json"
 
 DETECTOR = MODELS / "detector_v12.pt"
 RINGS = MODELS / "rings_v3.pt"
+PLAYER = MODELS / "player_v2.pt"
 
 
 def in_project(path: Path) -> str:

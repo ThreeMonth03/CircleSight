@@ -12,7 +12,7 @@ import sys
 import sysconfig
 from pathlib import Path
 
-from osu_vision.paths import DETECTOR, RINGS, ROOT
+from osu_vision.paths import DETECTOR, PLAYER, RINGS, ROOT
 
 START = """@echo off
 chcp 65001 >nul
@@ -46,15 +46,17 @@ PACKAGES_WITHOUT = (
 
 
 def pack(
-    output: Path, network: Path, rings: Path, runtime: Path, packages: Path
+    output: Path, networks: dict[Path, Path], runtime: Path, packages: Path
 ) -> list[Path]:
-    """Fill a new folder; return what stands at its top."""
+    """Fill a new folder; return what stands at its top.
+
+    `networks` tells for each network that the bot knows what to pack as it.
+    """
     # The bot looks for the names that this version of it expects.
     names = {
-        network: DETECTOR.with_suffix(".onnx").name,
-        network.with_suffix(".json"): DETECTOR.with_suffix(".json").name,
-        rings: RINGS.with_suffix(".onnx").name,
-        rings.with_suffix(".json"): RINGS.with_suffix(".json").name,
+        packed.with_suffix(suffix): known.with_suffix(suffix).name
+        for known, packed in networks.items()
+        for suffix in (".onnx", ".json")
     }
     for path in names:
         if not path.is_file():
@@ -98,6 +100,9 @@ def main(arguments: list[str]) -> None:
     parser.add_argument(
         "--rings", type=Path, default=RINGS.with_suffix(".onnx")
     )
+    parser.add_argument(
+        "--player", type=Path, default=PLAYER.with_suffix(".onnx")
+    )
     parser.add_argument("--zip", action="store_true", help="Also make a .zip")
     args = parser.parse_args(arguments)
     if sys.platform != "win32":
@@ -106,7 +111,12 @@ def main(arguments: list[str]) -> None:
         parser.error("Output exists; name a new folder")
     packages = Path(sysconfig.get_path("purelib"))
     runtime = Path(sys.base_prefix)
-    for path in pack(args.output, args.network, args.rings, runtime, packages):
+    networks = {
+        DETECTOR: args.network,
+        RINGS: args.rings,
+        PLAYER: args.player,
+    }
+    for path in pack(args.output, networks, runtime, packages):
         print(path)
     if args.zip:
         folder = args.output.resolve()

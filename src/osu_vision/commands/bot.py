@@ -24,7 +24,8 @@ from osu_vision.capture.session import Measurements
 from osu_vision.capture.target import find_target
 from osu_vision.commands.options import LONGEST_RUN_S
 from osu_vision.frame import HEIGHT, WIDTH
-from osu_vision.paths import BOT_SETTINGS, DETECTOR, RINGS
+from osu_vision.learned.onnx_player import OnnxPlayer
+from osu_vision.paths import BOT_SETTINGS, DETECTOR, PLAYER, RINGS
 from osu_vision.perception.onnx_network import on_graphics_card, onnx_eyes
 from osu_vision.perception.perception import Eyes
 from osu_vision.play.brain import Brain, Setup
@@ -63,9 +64,9 @@ def crowded_picture() -> np.ndarray:
     return frame
 
 
-def check(eyes: Eyes, setup: Setup) -> str:
+def check(brain: Brain, eyes: Eyes) -> str:
     """Think about one picture for a while; nothing is pressed."""
-    brain, frame = Brain(eyes, setup), crowded_picture()
+    frame = crowded_picture()
     took_ms = []
     for number in range(120):
         started = time.perf_counter_ns()
@@ -121,7 +122,9 @@ def describe(result: Measurements) -> str:
     )
 
 
-def describe_delay(delay: Delay) -> str:
+def describe_delay(delay: Delay, given_ms: float | None = None) -> str:
+    if given_ms is not None:
+        return f"固定提早 {given_ms:g} 毫秒按，不會自己校準。"
     text = f"現在提早 {delay.lead_ms + delay.shift_ms:.0f} 毫秒按"
     if delay.shift_ms:
         direction = "提早" if delay.shift_ms > 0 else "延後"
@@ -129,10 +132,13 @@ def describe_delay(delay: Delay) -> str:
     return text + "。"
 
 
-def play_and_learn(eyes: Eyes, delay: Delay, args, dark: bool) -> Delay:
+def play_and_learn(brain: Brain, delay: Delay, args) -> Delay:
     """Play one map, and return the delay as it is known afterwards."""
-    brain = Brain(eyes, Setup.with_lead(args.lead_ms, dark, delay))
-    print(describe(play_once(brain, args)), flush=True)
+    try:
+        print(describe(play_once(brain, args)), flush=True)
+    except (RuntimeError, ValueError) as error:
+        print(f"沒有開始：{error}", flush=True)
+        return delay
     if args.lead_ms is not None:
         return delay
     return replace(delay, lead_ms=brain.lead_ms - delay.shift_ms)
@@ -147,6 +153,14 @@ def main(arguments: list[str]) -> None:
     )
     parser.add_argument(
         "--rings", type=Path, default=RINGS.with_suffix(".onnx")
+    )
+    parser.add_argument(
+        "--player", type=Path, default=PLAYER.with_suffix(".onnx")
+    )
+    parser.add_argument(
+        "--rules",
+        action="store_true",
+        help="Let the written rules play instead of the learned player",
     )
     parser.add_argument("--flashlight", action="store_true")
     parser.add_argument(
@@ -164,15 +178,22 @@ def main(arguments: list[str]) -> None:
     args = parser.parse_args(arguments)
     cv2.setNumThreads(1)
     eyes = onnx_eyes(args.network, args.rings)
+    learned = None if args.rules else OnnxPlayer(args.player)
     delay = recall_delay(BOT_SETTINGS)
-    print(check(eyes, Setup.with_lead(args.lead_ms, False, delay)))
+
+    def brain(dark: bool) -> Brain:
+        setup = Setup.with_lead(args.lead_ms, dark, delay)
+        return Brain(eyes, setup, learned=learned)
+
+    print(check(brain(False), eyes))
     if args.check:
         return
     print("準備好了。在遊戲裡開始譜面後按 F7，再按 F7 或 Esc 停止。")
     print("譜面有 Flashlight 時，改按 Shift+F7 開始。")
-    print("時機會在打的時候自己校準。F4 延後、F5 提早，每次 1 毫秒。")
+    if args.lead_ms is None:
+        print("時機會在打的時候自己校準。F4 延後、F5 提早，每次 1 毫秒。")
     while True:
-        print(describe_delay(delay), flush=True)
+        print(describe_delay(delay, args.lead_ms), flush=True)
         key, shifted = wait_for(F7, F4, F5)
         if key != F7:
             step = 1 if key == F5 else -1
@@ -180,11 +201,8 @@ def main(arguments: list[str]) -> None:
             remember_delay(BOT_SETTINGS, delay)
             continue
         dark = args.flashlight or shifted
-        try:
-            print(f"開始打{'（Flashlight）' if dark else ''}。", flush=True)
-            delay = play_and_learn(eyes, delay, args, dark)
-            remember_delay(BOT_SETTINGS, delay)
-        except (RuntimeError, ValueError) as error:
-            print(f"沒有開始：{error}", flush=True)
+        print(f"開始打{'（Flashlight）' if dark else ''}。", flush=True)
+        delay = play_and_learn(brain(dark), delay, args)
+        remember_delay(BOT_SETTINGS, delay)
         while is_down(F7):  # It may have been the key that stopped.
             time.sleep(0.01)

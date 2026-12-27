@@ -11,7 +11,6 @@ from dataclasses import asdict, dataclass
 from functools import partial
 from pathlib import Path
 
-import cv2
 import numpy as np
 import torch
 from torch.nn import functional
@@ -63,8 +62,9 @@ from osu_vision.training.detector import (
 )
 from osu_vision.training.loop import (
     Batch,
-    Learner,
     Pace,
+    PictureLearner,
+    Recipe,
     StopRequest,
     batch_of,
     checkpoint_path,
@@ -255,7 +255,6 @@ def calibrate_faded(
 
 def _recorded(job: tuple[Arrays, int]) -> Arrays:
     (pixels, target, judged), seed = job
-    cv2.setNumThreads(1)
     rng = np.random.default_rng((12, seed))
     pixels = pixels.copy()
     distract(pixels, rng)
@@ -299,7 +298,7 @@ def mistakes(odds, wanted, weight, close: float) -> tuple[int, int, int]:
     return len(lines), missed, invented
 
 
-class Trainer(Learner):
+class Trainer(PictureLearner):
     """The learner of the ring network."""
 
     def __init__(self, settings: Settings):
@@ -314,8 +313,7 @@ class Trainer(Learner):
         super().__init__(
             model,
             ring_loss,
-            settings.chunks * settings.batches,
-            settings.learning_rate,
+            Recipe(settings.chunks * settings.batches, settings.learning_rate),
             kept,
         )
 

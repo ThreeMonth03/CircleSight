@@ -7,21 +7,23 @@ training never sees; the real charts are held out entirely.
 
 from __future__ import annotations
 
-from collections import deque
 from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 
-import cv2
 import numpy as np
-import torch
 
-from osu_vision.control.command import Command
-from osu_vision.control.controller import CENTRE, Controller, Timing
-from osu_vision.control.pilot import Pilot
+from osu_vision.control.command import Schedule
 from osu_vision.datasets.beatmap import Chart, load_archive
-from osu_vision.datasets.library import EXAM, WORLD_CUP, entries, read
+from osu_vision.datasets.library import (
+    EXAM,
+    LADDER,
+    WORLD_CUP,
+    Entry,
+    entries,
+    read,
+)
 from osu_vision.datasets.mods import split_mods, with_mods
 from osu_vision.datasets.music import drum_onsets, song_onsets
 from osu_vision.datasets.patterns import (
@@ -32,12 +34,19 @@ from osu_vision.datasets.patterns import (
 )
 from osu_vision.datasets.stacking import stacked
 from osu_vision.datasets.style import Style, fit_chart, lab_style, sample_style
-from osu_vision.evaluation.game import Game
+from osu_vision.learned.torch_player import TorchPlayer
 from osu_vision.paths import BEATMAPS
-from osu_vision.perception.perception import FLASHLIGHT, Perception, Sight
+from osu_vision.perception.perception import FLASHLIGHT, Eyes, Perception
 from osu_vision.perception.rhythm import Rhythm
 from osu_vision.perception.ring_network import load_eyes
-from osu_vision.play.performer import Performer
+from osu_vision.play.brain import Setup, seat
+from osu_vision.simulation.game import Game
+from osu_vision.simulation.session import CLOCK_MS, Delays, Moment, run
+from osu_vision.simulation.shared_eyes import (
+    Invitation,
+    SharedEyes,
+    take_seat,
+)
 from osu_vision.workers import worker_pool
 
 EXAM_SEED = 990_000  # Training seeds stay far below.
@@ -61,6 +70,8 @@ class Case:
     start_s: float = 0.0  # Real charts only.
     other_skin: bool = False
     mods: str = ""
+    # What a real chart gets in place of its own values.
+    own_values: tuple[tuple[str, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -69,15 +80,10 @@ class Rig:
 
     checkpoint: Path
     rings: Path | None = None
+    player: Path | None = None  # Without one, written rules play.
     seed: int = 0
     seconds: float = 20.0
-    # As measured in the first real plays, on an i7-13700K without its GPU.
-    fps: float = 45.0
-    jitter_ms: float = 4.0
-    screen_ms: float = 17.0  # What a captured frame shows is this old.
-    wait_ms: float = 22.0  # It waits up to this long for its turn.
-    think_ms: float = 17.0
-    think_jitter_ms: float = 2.0
+    delays: Delays = field(default_factory=Delays)
     rhythm: str = "off"  # Or "notes", or "sound".
     sound_late_ms: float = 25.0  # Unknown to the policy.
     # How early it begins to press. It finds the delay above on its own.
@@ -163,15 +169,74 @@ def library_cases() -> tuple[Case, ...]:
     )
 
 
-def world_cup_cases() -> tuple[Case, ...]:
-    """What the best human players were asked, once each."""
+def _as_listed(part: str) -> tuple[Case, ...]:
     return tuple(
         Case(
             f"{entry.stars:.1f} {entry.name[:24]} {entry.mods}".rstrip(),
             f"#{entry.map}",
             mods=entry.mods,
         )
-        for entry in entries(WORLD_CUP)
+        for entry in entries(part)
+    )
+
+
+def world_cup_cases() -> tuple[Case, ...]:
+    """What the best human players were asked, once each."""
+    return _as_listed(WORLD_CUP)
+
+
+def ladder_cases() -> tuple[Case, ...]:
+    """As many games at 9 stars as at 14: where does the player give in?"""
+    return _as_listed(LADDER)
+
+
+ALL_MODS = tuple(
+    hidden + size + speed + light
+    for hidden in ("", "HD")
+    for size in ("", "HR", "EZ")
+    for speed in ("", "DT", "HT")
+    for light in ("", "FL")
+)
+APPROACH_RATES = 0.0, 3.0, 5.0, 7.0, 9.0, 10.0, 11.0
+CIRCLE_SIZES = 2.0, 3.0, 5.0, 6.0, 7.0, 8.0, 10.0
+
+
+def _spread(count: int) -> tuple[Entry, ...]:
+    """World Cup charts from the easiest to the hardest."""
+    listed = sorted(entries(WORLD_CUP), key=lambda entry: entry.stars)
+    return tuple(
+        listed[i * (len(listed) - 1) // (count - 1)] for i in range(count)
+    )
+
+
+def mod_cases() -> tuple[Case, ...]:
+    """Every combination of mods on the same charts: stars do not tell how
+    hard a chart is to read."""
+    return tuple(
+        Case(
+            f"{entry.stars:.1f} {entry.name[:24]} {mods}".rstrip(),
+            f"#{entry.map}",
+            mods=mods,
+        )
+        for mods in ALL_MODS
+        for entry in _spread(3)
+    )
+
+
+def value_cases() -> tuple[Case, ...]:
+    """The same charts at other approach rates and circle sizes."""
+    values = [{"approach_rate": rate} for rate in APPROACH_RATES]
+    values += [{"circle_size": size} for size in CIRCLE_SIZES]
+    return tuple(
+        Case(
+            " ".join(
+                (entry.name[:24], *(f"{k} {v:g}" for k, v in own.items()))
+            ),
+            f"#{entry.map}",
+            own_values=tuple(own.items()),
+        )
+        for own in values
+        for entry in _spread(3)
     )
 
 
@@ -183,7 +248,7 @@ def _chart(case: Case, rig: Rig, rng: np.random.Generator) -> Chart:
             overall_difficulty=rig.overall_difficulty,
             drain_rate=rig.drain_rate,
         )
-    return with_mods(chart, case.mods)
+    return with_mods(replace(chart, **dict(case.own_values)), case.mods)
 
 
 def _from_library(case: Case, rig: Rig, rng: np.random.Generator) -> Chart:
@@ -287,85 +352,55 @@ class Table:
         )
 
 
-class _Hands:
-    """Hold the cursor and keys where the simulated game can see them."""
-
-    def __init__(self):
-        self.command = Command(CENTRE.real, CENTRE.imag, False, 0)
-
-    def move(self, x: float, y: float) -> None:
-        self.command = replace(self.command, x=x, y=y)
-
-    def key(self, index: int, down: bool) -> None:
-        self.command = replace(self.command, pressed=down, press=index)
-
-
-CLOCK_MS = 10_000.0  # Capture clocks do not start at the chart's zero.
-
-
-def _look(perception: Perception, game: Game, now: float, at: float) -> Sight:
-    return perception.look(game.frame(now), at)
-
-
-def play(case: Case, rig: Rig) -> dict:
+def play(case: Case, rig: Rig, eyes: Eyes | None = None) -> dict:
     """Let the policy play one case and return the judged result."""
-    cv2.setNumThreads(1)
-    torch.set_num_threads(1)
     rhythm = Rhythm(by_notes=rig.rhythm == "notes")
     flashlight = "FL" in split_mods(case.mods)
-    eyes = load_eyes(rig.checkpoint, rig.rings, rig.device)
+    eyes = eyes or load_eyes(rig.checkpoint, rig.rings, rig.device)
     tracking = FLASHLIGHT if flashlight else None
     perception = Perception(eyes, rhythm, tracking)
-    timing = Timing(lead_ms=rig.lead_ms, finds_lead=True)
-    pilot = Pilot(Controller(timing, sweeps=flashlight))
-    hands = _Hands()
-    performer = Performer(hands)
+    learned = TorchPlayer(rig.player) if rig.player else None
+    pilot, look = seat(
+        perception, Setup(flashlight, rig.lead_ms, True), learned
+    )
     table = Table.set_up(case, rig)
-    chart, game = table.chart, table.game
+    game, sound = table.game, table.sound
+
+    def decide(moment: Moment) -> Schedule:
+        if sound:
+            times, strengths = sound.until(moment.now_ms)
+            perception.listen(times + CLOCK_MS, strengths)
+        frame = game.frame(moment.now_ms)
+        seen = partial(look, frame, moment.captured_ms)
+        return pilot.plan(moment.captured_ms, seen, moment.reaction_ms)
+
     rng = np.random.default_rng(rig.seed)
-    start = chart.objects[0].start_ms - chart.preempt_ms - 300
-    until = chart.objects[-1].end_ms + 400
-    next_frame, pending, presses = start, deque(), 0
-    arrival = start + CLOCK_MS
-    for now in np.arange(start, until, 1.0):
-        if now >= next_frame:
-            if table.sound:
-                times, strengths = table.sound.until(now)
-                perception.listen(times + CLOCK_MS, strengths)
-            captured = now + rig.screen_ms + CLOCK_MS
-            waited = rng.uniform(0, rig.wait_ms)
-            allowed = waited + rig.think_ms + 2 * rig.think_jitter_ms
-            look = partial(_look, perception, game, now, captured)
-            schedule = pilot.plan(captured, look, allowed)
-            thought = rng.normal(rig.think_ms, rig.think_jitter_ms)
-            arrival = max(arrival, captured + waited + thought)
-            pending.append((arrival, schedule))
-            gap = 1000 / rig.fps + rng.normal(0, rig.jitter_ms)
-            next_frame += max(2.0, gap)
-        while pending and pending[0][0] <= now + CLOCK_MS:
-            performer.take(pending.popleft()[1])
-        performer.act(now + CLOCK_MS)
-        game.act(now, hands.command)
-        if table.sound and len(performer.late_ms) > presses:
-            presses = len(performer.late_ms)
-            table.sound.hit(now)
+    run(game, rig.delays, rng, decide, sound.hit if sound else None)
     return {
         "case": case.name,
         **game.report(),
-        "given_up": len(pilot.controller.given_up),
-        "lead_ms": pilot.controller.lead_ms,
+        "lead_ms": pilot.lead_ms,
         "beat_trusted": perception.rhythm.trusted,
     }
 
 
+_eyes: Eyes | None = None  # Of this process, once it has taken a seat.
+
+
+def _sit_down(invitation: Invitation) -> None:
+    global _eyes
+    _eyes = take_seat(invitation)
+
+
 def _play_job(job: tuple[Case, Rig]) -> dict:
-    return play(*job)
+    return play(*job, eyes=_eyes)
 
 
-def sit(cases, rigs: list[Rig], workers: int) -> Iterator[tuple[Rig, dict]]:
-    """Play every case on every rig, several at a time."""
-    jobs = [(case, rig) for rig in rigs for case in cases]
-    with worker_pool(workers) as pool:
-        results = pool.map(_play_job, jobs)
-        for (_, rig), result in zip(jobs, results, strict=True):
-            yield rig, result
+def sit(cases, rig: Rig, workers: int) -> Iterator[dict]:
+    """Play every case, several at a time with the same networks."""
+    networks = rig.checkpoint, rig.rings, rig.device
+    with (
+        SharedEyes(*networks, workers) as shared,
+        worker_pool(workers, _sit_down, shared.invitation) as pool,
+    ):
+        yield from pool.map(_play_job, [(case, rig) for case in cases])

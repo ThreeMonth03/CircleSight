@@ -14,14 +14,21 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+from typing import Protocol
 
 import numpy as np
 
-from osu_vision.perception.tracker import Track
-
+LEAD_STEP_MS = 0.05  # Per picture, so that no rhythm breaks.
 # How long a note is read after it was hit. Auto hits exactly on time, and in
 # four recordings of it the notes went 4.7 to 8.1 ms later.
 FLASH_MS = 7.0
+
+
+class Shown(Protocol):
+    """A note, and the time of the latest picture that shows it."""
+
+    @property
+    def last_seen_ms(self) -> float: ...
 
 
 @dataclass(frozen=True)
@@ -36,7 +43,7 @@ class Listening:
 
 @dataclass
 class _Case:
-    track: Track
+    note: Shown
     at_ms: float
     shown_ms: float = 0.0  # The last picture with the note, after the press.
     gone_ms: float | None = None  # And the first one without it.
@@ -51,9 +58,9 @@ class Echo:
             maxlen=self.listening.most
         )
 
-    def pressed(self, track: Track, at_ms: float) -> None:
+    def pressed(self, note: Shown, at_ms: float) -> None:
         """A key went down for this note, which nothing else covers."""
-        self._open.append(_Case(track, at_ms))
+        self._open.append(_Case(note, at_ms))
 
     def look(self, now_ms: float) -> None:
         """Take in which notes the picture taken at `now_ms` still shows."""
@@ -61,7 +68,7 @@ class Echo:
         waiting = []
         for case in self._open:
             since = now_ms - case.at_ms
-            if since > 0 and case.track.last_seen_ms == now_ms:
+            if since > 0 and case.note.last_seen_ms == now_ms:
                 case.shown_ms, case.gone_ms = since, None
             elif since > 0 and case.gone_ms is None:
                 case.gone_ms = since
@@ -83,3 +90,33 @@ class Echo:
         off = np.maximum(shown - delays, 0) + np.maximum(delays - gone, 0)
         against = np.minimum(off, self.listening.worst_ms).sum(1)
         self.delay_ms = float(delays[against == against.min()].mean())
+
+
+class Lead:
+    """How early to press: as it was given, or as the echo tells."""
+
+    def __init__(
+        self,
+        begins_ms: float = 0.0,
+        finds: bool = False,
+        shift_ms: float = 0.0,  # Stay this far away from what it finds.
+    ):
+        self.ms = begins_ms
+        self._finds, self._shift_ms = finds, shift_ms
+        self._echo = Echo()
+
+    def pressed(self, note: Shown, at_ms: float) -> None:
+        """A key went down for this note, which nothing else covers."""
+        self._echo.pressed(note, at_ms)
+
+    def look(self, now_ms: float) -> None:
+        """Take in which notes the picture taken at `now_ms` still shows."""
+        self._echo.look(now_ms)
+        delay_ms = self._echo.delay_ms
+        if self._finds and delay_ms is not None:
+            away = delay_ms + self._shift_ms - self.ms
+            self.ms += min(max(away, -LEAD_STEP_MS), LEAD_STEP_MS)
+
+    def rehearsal(self) -> Lead:
+        """The same lead for a while, whatever is pressed."""
+        return Lead(self.ms)

@@ -27,6 +27,9 @@ from osu_vision.paths import CHARTS
 
 TRAINING, EXAM = "train", "exam"
 WORLD_CUP = "world cup"  # The pools of one year, with the mods they ask for.
+# The same charts with other mods, evenly from 9 to 15 stars. The stars are
+# those of the game itself, mods included.
+LADDER = "ladder"
 SOURCE = "https://osu.direct/api/osu/{map}"  # Only the chart, no song.
 PAUSE_S = 0.3  # Between two downloads: this is a free public service.
 

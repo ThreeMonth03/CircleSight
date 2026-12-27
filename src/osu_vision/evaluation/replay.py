@@ -6,26 +6,49 @@ Recorded pixels never react to the policy, so this is not gameplay.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+from functools import partial
 
 import numpy as np
 
-from osu_vision.control.controller import Controller, Press
+from osu_vision.control.command import Schedule
 from osu_vision.datasets.autolabel import to_pixels
 from osu_vision.datasets.beatmap import SLIDER, SPINNER, Chart, HitObject
 from osu_vision.frame import OSU_PX_PER_PX
+from osu_vision.learned.mind import Thinker
 from osu_vision.perception.perception import Perception
 from osu_vision.perception.reading import Detection
+from osu_vision.play.brain import Setup, seat
 
 MATCH_MS = 150
+# From a picture to the first command that it can change, as in a real play.
+REACTION_MS = 49.0
+
+
+@dataclass(frozen=True)
+class Press:
+    at_ms: float
+    x: float
+    y: float
 
 
 @dataclass
 class Replay:
     presses: list[Press]
-    given_up: int  # Targets the cursor could not reach in time.
     balls: list[list[Detection]]  # Slider balls seen in each frame.
-    path: np.ndarray = field(repr=False)  # Time, x and y of every command.
+    path: list[tuple[int, float, float]] = field(repr=False)
+    _count: int = 0
+
+    def carry_out(self, plan: Schedule, until_ms: int) -> None:
+        """Follow a plan until the next one takes over."""
+        for tick, command in enumerate(plan.commands, plan.from_ms):
+            if tick >= until_ms:
+                break
+            if command.press > self._count:
+                self.presses.append(Press(tick, command.x, command.y))
+                self._count = command.press
+            self.path.append((tick, command.x, command.y))
 
     def motion(self) -> dict[str, float]:
         """Peak cursor speed and acceleration, in osu! pixels.
@@ -33,7 +56,7 @@ class Replay:
         The cursor accelerates evenly within a step, so a step's mean speed is
         the speed at its middle. Steps are shorter where frames meet.
         """
-        steps = np.diff(self.path, axis=0)
+        steps = np.diff(np.array(self.path), axis=0)
         elapsed = steps[:, 0]
         speed = steps[:, 1:] * OSU_PX_PER_PX / elapsed[:, None]
         between = (elapsed[1:] + elapsed[:-1]) / 2
@@ -44,21 +67,34 @@ class Replay:
         }
 
 
-def replay(perception: Perception, frames, times) -> Replay:
-    """Run the live pipeline causally at one command per millisecond."""
-    controller = Controller()
-    seen, path = [], []
-    ends = [*times[1:], times[-1]]
-    for frame, now, until in zip(frames, times, ends, strict=True):
-        sight = perception.look(frame, now)
-        seen.append(sight.balls)
-        controller.observe(now, sight)
-        for tick in np.arange(now, until, 1.0):
-            command = controller.command(tick)
-            path.append((tick, command.x, command.y))
-    return Replay(
-        controller.presses, len(controller.given_up), seen, np.array(path)
-    )
+def replay(
+    perception: Perception,
+    frames: Iterable[np.ndarray],
+    times: Iterable[float],
+    learned: Thinker | None = None,
+    flashlight: bool = False,
+) -> Replay:
+    """Let either player see the recording as if it was playing.
+
+    It presses when the recording shows that a note is due, not earlier.
+    """
+    player, look = seat(perception, Setup(flashlight), learned)
+    played = Replay([], [], [])
+    plan = None
+
+    def seen(frame: np.ndarray, now: float):
+        sight = look(frame, now)
+        played.balls.append(sight.balls)
+        return sight
+
+    for frame, now in zip(frames, times, strict=True):
+        newer = player.plan(now, partial(seen, frame, now), REACTION_MS)
+        if plan is not None:
+            played.carry_out(plan, newer.from_ms)
+        plan = newer
+    if plan is not None:
+        played.carry_out(plan, plan.from_ms + len(plan.commands))
+    return played
 
 
 @dataclass(frozen=True)
@@ -88,7 +124,6 @@ class Truth:
 class _Match:
     error_ms: float
     distance_px: float
-    kind_is_right: bool
 
 
 def _match(presses: list[Press], truth: Truth) -> list[_Match]:
@@ -110,8 +145,7 @@ def _match(presses: list[Press], truth: Truth) -> list[_Match]:
         used.add(index)
         press = presses[index]
         distance = float(np.hypot(press.x - x, press.y - y))
-        right = press.is_slider == (obj.kind == SLIDER)
-        matches.append(_Match(press.at_ms - hit, distance, right))
+        matches.append(_Match(press.at_ms - hit, distance))
     return matches
 
 
@@ -151,7 +185,6 @@ def score(played: Replay, times: np.ndarray, truth: Truth) -> dict:
         "objects": total,
         "matched": len(matches),
         "extra_clicks": len(playing) - len(matches),
-        "given_up": played.given_up,
         "presses_after_map_end": len(presses) - len(playing),
         "within_great": share(truth.chart.great_window_ms),
         "within_od9_26ms": share(26),
@@ -161,11 +194,6 @@ def score(played: Replay, times: np.ndarray, truth: Truth) -> dict:
         "aim_error_osu_px_p50_p95": _p50_p95(
             [m.distance_px * OSU_PX_PER_PX for m in matches]
         ),
-        "slider_kind_accuracy": float(
-            np.mean([m.kind_is_right for m in matches])
-        )
-        if matches
-        else None,
         "slider_ball_followed": _balls_followed(played, times, truth),
         **played.motion(),
     }
