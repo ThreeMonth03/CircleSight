@@ -51,13 +51,12 @@ def _number(image, centre, words: str, radius: float, colour, alpha) -> None:
     size = TEXT_WIDTH_PER_LETTER * len(words) * radius / wide
     (wide, high), _ = cv2.getTextSize(words, font, size, thick)
     spot = round(centre[0] - wide / 2), round(centre[1] + high / 2)
-    drawing.blend(
-        image,
-        lambda layer: cv2.putText(
-            layer, words, spot, font, size, colour, thick, cv2.LINE_AA
-        ),
-        alpha,
-    )
+
+    def draw(layer):
+        line = cv2.LINE_AA
+        cv2.putText(layer, words, spot, font, size, colour, thick, line)
+
+    drawing.blend(image, draw, alpha)
 
 
 def draw_verdict(image, centre, radius: float, result: int, elapsed) -> None:
