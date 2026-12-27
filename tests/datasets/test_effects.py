@@ -8,7 +8,7 @@ import pytest
 from osu_vision.datasets import effects
 from osu_vision.datasets.beatmap import CIRCLE, SLIDER, Chart, HitObject
 from osu_vision.datasets.scene import Painter, Play, Timeline
-from osu_vision.datasets.style import lab_style
+from osu_vision.datasets.style import Skin, lab_style
 
 PATH = np.stack([np.linspace(100, 300, 41), np.full(41, 200.0)], 1)
 
@@ -62,8 +62,9 @@ def test_follow_points_lead_to_the_next_note_and_vanish():
 
 def test_double_time_fades_faster():
     note = [HitObject(CIRCLE, 256, 192, 1000, 1000, True)]
-    slow, style = painted(note, 1900)
-    fast, _ = painted(note, 1900, rate=1.5)
+    skin = Skin(lights=True)
+    slow, style = painted(note, 1900, skin=skin)
+    fast, _ = painted(note, 1900, rate=1.5, skin=skin)
     column, row = style.to_pixels((256, 192)).round().astype(int)
     reach = slice(column - 25, column + 25)
     assert slow[row, reach].max() > 2 * fast[row, reach].max()
