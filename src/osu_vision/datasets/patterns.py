@@ -25,6 +25,9 @@ FIELD = np.array([512.0, 384.0])
 MARGIN = 24.0
 SPINNER_MS = 300.0, 6000.0  # From the shortest to a long one.
 
+# In beats, and mostly quarters: fifths and thirds are rare but do occur.
+PILE_GAPS = 0.25, 0.5, 1 / 3, 1 / 6, 0.2, 0.125
+
 
 @dataclass(frozen=True)
 class Level:
@@ -152,6 +155,36 @@ def stack(w: Writer) -> None:
     w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
 
 
+def pile(w: Writer) -> None:
+    """A stream that hardly moves, or not at all: a drum roll on one spot."""
+    drift, turn = w.rng.choice([0.0, w.rng.uniform(0, 3)]), w.rng.normal()
+    gap = w.rng.choice([0.25, 0.5], p=[0.7, 0.3])
+    for _ in range(w.rng.integers(3, 17)):
+        w.circle()
+        w.move(drift, turn)
+        w.wait(gap)
+        turn = 0.0
+    w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
+
+
+def uneven_pile(w: Writer) -> None:
+    """Notes on one spot whose rhythm changes on the way: to another fraction
+    of the beat, bit by bit, or to a new tempo that stays."""
+    count = int(w.rng.integers(4, 15))
+    turn = w.rng.integers(2, count)
+    gap, other = w.rng.choice(PILE_GAPS, 2, replace=False)
+    kind = w.rng.choice(["fraction", "bit by bit", "tempo"])
+    growth = w.rng.uniform(0.88, 1.08) if kind == "bit by bit" else 1.0
+    for index in range(count):
+        if index == turn and kind == "fraction":
+            gap = other
+        if index == turn and kind == "tempo":
+            w.beat_ms = 60_000 / w.rng.uniform(*w.level.bpm)
+        w.circle()
+        w.wait(max(0.12, gap * growth**index))
+    w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
+
+
 def kick_sliders(w: Writer) -> None:
     """Very short sliders, each a quarter note long."""
     distance = w.rng.uniform(*w.level.jump_px) * 0.7
@@ -228,6 +261,8 @@ FAMILIES: dict[str, dict[Phrase, float]] = {
     "stream": {stream: 0.75, burst: 0.2, jumps: 0.05},
     "tech": {tech: 0.6, kick_sliders: 0.15, buzz_slider: 0.15, burst: 0.1},
     "stack": {stack: 0.7, burst: 0.2, jumps: 0.1},
+    "pile": {pile: 0.8, jumps: 0.2},
+    "uneven pile": {uneven_pile: 0.75, pile: 0.1, jumps: 0.15},
     "slider": {long_sliders: 0.65, kick_sliders: 0.2, buzz_slider: 0.15},
     "extreme slider": {extreme_sliders: 0.85, jumps: 0.15},
     "mixed": {
@@ -273,6 +308,7 @@ def practice_chart(
         difficulty.overall_difficulty,
         writer.objects,
         beat_ms=writer.beat_ms,
+        **({"stack_leniency": 0.0} if "pile" in family else {}),
     )
 
 

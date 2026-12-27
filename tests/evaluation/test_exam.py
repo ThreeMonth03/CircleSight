@@ -12,6 +12,7 @@ from osu_vision.evaluation.exam import (
     Rig,
     Table,
     mod_cases,
+    pile_cases,
     value_cases,
 )
 
@@ -33,6 +34,15 @@ def test_the_mods_paper_asks_for_every_possible_combination():
     asked = Counter(frozenset(split_mods(case.mods)) for case in mod_cases())
     assert len(asked) == 2 * 3 * 3 * 2
     assert set(asked.values()) == {3}
+
+
+def test_the_piles_paper_does_not_shift_stacked_notes():
+    real = [case for case in pile_cases() if case.source.startswith("#")]
+    assert {dict(case.own_values)["stack_leniency"] for case in real} == {0.0}
+    for kind in ("pile", "uneven pile"):
+        case = next(case for case in pile_cases() if case.source == kind)
+        table = Table.set_up(case, Rig(Path("unused.pt")))
+        assert table.game.chart.stack_leniency == 0.0
 
 
 def test_a_real_chart_can_get_other_values(monkeypatch):

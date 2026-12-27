@@ -84,6 +84,8 @@ class Detection:
     hidden: bool = False  # Without an approach circle, as with HD.
     radius: float = 18.0
     way: Way | None = None  # Of heads that look like sliders, and of balls.
+    # How bright it is inside, on its edge and just around it, from 0 to 1.
+    light: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
 
 def unbiased(reading: float, table: np.ndarray) -> float:

@@ -1,0 +1,42 @@
+import numpy as np
+import pytest
+
+from osu_vision.perception.pace import Pace
+from osu_vision.perception.reading import Detection
+
+
+def watch(pace, stay_ms, notes, start_ms=0.0, hidden=False, noise=0.004):
+    """Lone notes, one after the other, each on a spot of its own."""
+    rng = np.random.default_rng(2)
+    for number in range(notes):
+        x = 30.0 + 40 * (number % 6)
+        for age in np.arange(0, stay_ms, 16.0):
+            approach = 1 - age / stay_ms + rng.normal(0, noise)
+            now = start_ms + number * (stay_ms + 100) + age
+            pace.add(now, [Detection(x, 80, 1.0, approach, hidden=hidden)])
+    return start_ms + notes * (stay_ms + 100)
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+@pytest.mark.parametrize("stay_ms", [300.0, 600.0, 1800.0])
+def test_one_note_tells_how_long_all_of_them_stay(stay_ms, hidden):
+    pace = Pace()
+    assert pace.ms is None
+    watch(pace, stay_ms, 2, hidden=hidden)
+    assert pace.ms == pytest.approx(stay_ms, rel=0.05)
+
+
+def test_notes_that_hide_each_other_do_not_count():
+    pace = Pace()
+    for now in np.arange(0, 2000, 16.0):
+        # Always one that has come up and one that goes: together they stand.
+        pace.add(now, [Detection(60, 60, 1.0, 0.6, hidden=True)])
+        pace.add(now, [Detection(9, 9, 1.0, 0.5), Detection(11, 9, 1.0, 0.7)])
+    assert pace.ms is None
+
+
+def test_another_map_is_noticed_after_a_few_notes():
+    pace = Pace()
+    then = watch(pace, 600.0, 16)
+    watch(pace, 300.0, 6, then)
+    assert pace.ms == pytest.approx(300.0, rel=0.05)

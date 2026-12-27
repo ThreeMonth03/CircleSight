@@ -119,3 +119,19 @@ def test_a_memory_that_is_full_grows_and_reuses_what_was_forgotten():
     size = len(memory.taken)
     assert set(seats_for(5, 3.0)) <= set(first)
     assert len(memory.taken) == size
+
+
+def test_an_older_player_does_not_mind_what_it_was_never_told(tmp_path):
+    """Its first layers were narrower, and eight inputs were always empty."""
+    path = a_player(tmp_path)
+    stored = torch.load(path, weights_only=True)
+    for name, fewer in (("note", notes.FACTS - notes.LEFT), ("own", 2)):
+        weight = stored["model"][f"{name}.0.weight"]
+        stored["model"][f"{name}.0.weight"] = weight[:, :-fewer].clone()
+    torch.save(stored, path)
+    times, table, own = a_game(PICTURES)
+    known = play(TorchPlayer(path).begin(), (times, table, own))
+    table[..., notes.LEFT :], own[:, journal.STAY] = 0, 0
+    unknown = play(TorchPlayer(path).begin(), (times, table, own))
+    for one, other in zip(known, unknown, strict=True):
+        assert np.allclose(one.press, other.press)

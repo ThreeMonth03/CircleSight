@@ -35,6 +35,9 @@ RING_DOUBTS, FADED_DOUBTS = (0.006, 0.036), (0.02, 0.05)  # Sure, unsure.
 # disagree with it. The network learned to cope with 12 percent.
 FEWEST_SIZES, SIZE_LIMIT = 20, 0.1
 
+# Where brightness is measured, in note radii: inside, on the edge, around.
+LIGHT_AT = (0.3, 0.8), (0.88, 1.04), (1.15, 1.4)
+
 _TURN = np.arange(ANGLES, dtype=np.float32) * (2 * np.pi / ANGLES)
 _OUTWARDS = np.linspace(NEAREST, FARTHEST, RADII, dtype=np.float32)
 _ACROSS = np.cos(_TURN)[:, None] * _OUTWARDS
@@ -84,6 +87,22 @@ def unroll(pixels: np.ndarray, places, radii) -> np.ndarray:
     parts = [cv2.remap(frame, x, y, cv2.INTER_LINEAR) for frame in frames]
     joined = np.concatenate(parts, 2)
     return joined.reshape(len(places), ANGLES, RADII, channels)
+
+
+def lights(pictures: np.ndarray) -> np.ndarray:
+    """How bright each place is by now, [places, len(LIGHT_AT)], up to 1.
+
+    Notes that hide each other still add to it, and it falls when the last of
+    them fades. The newest picture comes first in the channels.
+    """
+    some = pictures[:, ::4]  # A quarter of the angles will do.
+    parts = [
+        some[:, :, slice(*np.searchsorted(_OUTWARDS, ends)), :3].mean(
+            (1, 2, 3)
+        )
+        for ends in LIGHT_AT
+    ]
+    return np.stack(parts, 1) / 255
 
 
 def listed(odds: np.ndarray) -> list[tuple[float, float]]:
@@ -155,14 +174,21 @@ class RingEye:
         known = self._known(typical)
         assumed = known or typical
         places = [(head.x, head.y) for head in heads]
-        answers = self._read(unroll(pixels, places, assumed))
+        pictures = unroll(pixels, places, assumed)
+        answers = self._read(pictures)
         edges = [_edge(answer[EDGE]) for answer in answers]
         seen = [edge for edge in edges if edge]
         self._sizes.extend(assumed * edge for edge in seen)
         size = float(np.median(seen)) if seen and not known else 1.0
         asked = [
-            replace(head, radius=assumed * edge) if edge else head
-            for head, edge in zip(heads, edges, strict=True)
+            replace(
+                head,
+                radius=assumed * edge if edge else head.radius,
+                light=tuple(light),
+            )
+            for head, edge, light in zip(
+                heads, edges, lights(pictures).tolist(), strict=True
+            )
         ]
         notes = [
             (chance, approach, head)
