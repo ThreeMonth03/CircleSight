@@ -18,7 +18,7 @@ BOT_SETTINGS = ROOT / "artifacts/bot.json"
 
 DETECTOR = MODELS / "detector_v12.pt"
 RINGS = MODELS / "rings_v3.pt"
-PLAYER = MODELS / "player_v1.pt"
+PLAYER = MODELS / "player_v2.pt"
 
 
 def in_project(path: Path) -> str:
