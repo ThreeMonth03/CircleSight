@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-import cv2
 import numpy as np
 
 from osu_vision.datasets import effects
+from osu_vision.datasets.backdrop import sample_backdrop
 from osu_vision.datasets.beatmap import Chart, approach_rate_for
 from osu_vision.datasets.mods import SPEEDS
-from osu_vision.frame import CENTRE_X, CENTRE_Y, HEIGHT, WIDTH
+from osu_vision.frame import CENTRE_X, CENTRE_Y
 
 # AR0 with HT (2400 ms) to AR10 with DT (300 ms), and CS0 (54.4) to CS10 (9.6),
 # with a margin.
@@ -106,14 +106,6 @@ class Style:
         return float(np.clip(1 - gone, 0, 1)) ** 2
 
 
-def _background(rng: np.random.Generator) -> np.ndarray:
-    if rng.random() < 0.55:
-        return np.zeros((HEIGHT, WIDTH, 3), np.uint8)
-    size = (WIDTH, HEIGHT)
-    coarse = rng.integers(0, rng.integers(8, 75), (4, 5, 3)).astype(np.uint8)
-    return cv2.resize(coarse, size, interpolation=cv2.INTER_CUBIC)
-
-
 def _skin(rng: np.random.Generator) -> Skin:
     edge = rng.uniform(0.88, 1.0)
     return Skin(
@@ -163,7 +155,7 @@ def sample_style(rng: np.random.Generator) -> Style:
         scale=rng.uniform(0.44, 0.53),
         shift=np.array([CENTRE_X, CENTRE_Y]) + rng.uniform(-9, 9, 2),
         mirror=np.where(rng.random(2) < 0.5, -1, 1),
-        background=_background(rng),
+        background=sample_backdrop(rng),
         palette=palette,
         skin=_skin(rng),
         hidden=rng.random() < HIDDEN_SHARE,
