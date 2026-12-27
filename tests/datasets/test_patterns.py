@@ -63,6 +63,13 @@ def test_a_pile_stays_on_one_spot_without_the_usual_shift():
     assert stacked(chart).objects == chart.objects
 
 
+def test_an_uneven_pile_changes_its_rhythm_on_one_spot():
+    beats, steps = gaps("uneven pile")
+    within = beats[steps < 3]
+    changed = np.abs(np.diff(within) / within[:-1]) > 0.02
+    assert 0.1 < changed.mean() < 0.7
+
+
 def test_some_practised_charts_do_not_shift_their_stacks():
     chart = practice_chart("stack", np.random.default_rng(4), 10)
     rng = np.random.default_rng(1)

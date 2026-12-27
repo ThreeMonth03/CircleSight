@@ -1,7 +1,7 @@
 import numpy as np
 
 from osu_vision.control.command import Command, Schedule
-from osu_vision.learned.journal import FACTS, Journal, View
+from osu_vision.learned.journal import FACTS, FLASHLIGHT, Journal, View
 
 
 def plan(from_ms, x, press_at=None, length=64):
@@ -67,5 +67,5 @@ def test_what_the_player_reads_about_itself_always_has_one_size():
         facts = journal.facts(View(begin - 20.0, begin, False, 18.0))
         assert facts.shape == (FACTS,)
         assert np.isfinite(facts).all()
-        assert facts[-1] == 1
+        assert facts[FLASHLIGHT] == 1
         journal.promise(plan(begin, 0, press_at=3))

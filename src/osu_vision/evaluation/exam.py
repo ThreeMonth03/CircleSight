@@ -244,12 +244,13 @@ def pile_cases() -> tuple[Case, ...]:
     """Notes exactly on each other, which only their fading tells apart."""
     generated = [
         Case(
-            f"pile AR{rate:g} {'fast' if hard else 'slow'} {mods}".rstrip(),
-            "pile",
+            f"{kind} AR{rate:g} {'fast' if hard else 'slow'} {mods}".rstrip(),
+            kind,
             hard,
             rate,
             mods=mods,
         )
+        for kind in ("pile", "uneven pile")
         for mods in ("", "HD", "HDHR", "HDDT")
         # HR makes these 1.4 times as high, but not higher than 10.
         for rate in ((5.0, 6.0, 7.0) if "HR" in mods else (8.0, 9.0, 9.8))

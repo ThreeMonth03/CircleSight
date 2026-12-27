@@ -17,11 +17,14 @@ PRESS_FACTS = 4
 LONG_AGO_MS = 1000.0
 UNIT = 32.0  # Of distances and of the wait, to bring them near one.
 RADIUS_UNIT_PX = 28
-FACTS = 8 + 2 * len(BACK_MS) + PRESS_FACTS * PRESSES + 1
+USUAL_STAY_MS = 600.0
+FACTS = 8 + 2 * len(BACK_MS) + PRESS_FACTS * PRESSES + 1 + 2
 # Columns. Of the places, across and down take turns.
 PLACE, VELOCITY = slice(1, 3), slice(3, 5)
 BACK = slice(8, 8 + 2 * len(BACK_MS))
 FIRST_PRESS = BACK.stop  # Each: how long ago, across, down, whether any.
+FLASHLIGHT = FIRST_PRESS + PRESS_FACTS * PRESSES
+STAY = slice(FLASHLIGHT + 1, FACTS)  # Of notes on the screen; whether known.
 KEPT_MS = 400
 STILL_MS = 13  # The latest moments that speed and acceleration come from.
 
@@ -40,6 +43,7 @@ class View:
     begin_ms: int  # From here on, the hands can still be told what to do.
     spinning: bool
     radius: float
+    stay_ms: float | None = None  # Of notes on the screen, once known.
 
 
 class Journal:
@@ -130,4 +134,6 @@ class Journal:
             off = (press.spot - here) / UNIT
             row += [ago, off.real, off.imag, 1.0]
         row += [LONG_AGO_MS, 0.0, 0.0, 0.0] * (PRESSES - len(latest))
-        return np.array([*row, self.flashlight], np.float32)
+        stay = view.stay_ms or USUAL_STAY_MS
+        row += [self.flashlight, np.log(stay / USUAL_STAY_MS)]
+        return np.array([*row, view.stay_ms is not None], np.float32)

@@ -12,6 +12,7 @@ from osu_vision.perception.rings import (
     RingEye,
     bin_at,
     faded_radius,
+    lights,
     listed,
     radius_at,
     unroll,
@@ -171,3 +172,16 @@ def test_with_hidden_the_faded_notes_of_a_stack_are_told_apart():
     readings = sorted(note.approach for note in found)
     assert readings == pytest.approx([0.5, 0.75], abs=0.01)
     assert all(note.hidden for note in found)
+
+
+def test_a_note_is_told_how_bright_it_is_and_what_is_around_it():
+    image = np.zeros((HEIGHT, WIDTH, 9), np.uint8)
+    image[..., :3] = 51
+    newest = image[..., :3].copy()
+    cv2.circle(newest, (60, 60), 16, (204, 204, 204), -1)
+    image[..., :3] = newest
+    inside, _, around = lights(unroll(image, [(60, 60)], RADIUS))[0]
+    assert inside == pytest.approx(0.8, abs=0.02)
+    assert around == pytest.approx(0.2, abs=0.02)
+    told = reread([head(60, 60, 0.5)], image)[0]
+    assert told.light[0] == pytest.approx(0.8, abs=0.02)

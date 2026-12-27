@@ -24,11 +24,12 @@ WAVES_PX = (14.0, 40.0, 120.0, 400.0)
 PER_HEAD = 2 * (len(WAVES_MS) + 2 * len(WAVES_PX))
 WAVES_APPROACH = (0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56)
 WAVES_PLACE_PX = (30.0, 80.0, 200.0, 600.0)
+WAVES_LEFT_MS = (60.0, 150.0, 400.0, 1000.0)
 NOTE_INPUTS = (
     notes.FACTS
     - notes.APPROACH
     + 2 * len(WAVES_APPROACH)
-    + 8  # Kept free.
+    + 2 * len(WAVES_LEFT_MS)
     + 4 * len(WAVES_PLACE_PX)
 )
 OWN_INPUTS = journal.FACTS + 2 * len(WAVES_MS) * (1 + journal.PRESSES)
@@ -188,22 +189,24 @@ class PlayerNetwork(nn.Module):
 
     def _notes(self, table: Tensor) -> Tensor:
         approach = table[..., notes.APPROACH]
-        free = approach.new_zeros(8).expand(*approach.shape, 8)
+        left_ms = 1000 * table[..., notes.LEFT]
+        known = (left_ms != 0)[..., None]
         return self.note(
             torch.cat(
                 [
-                    table[..., notes.APPROACH :],
+                    table[..., notes.APPROACH : notes.LEFT],
                     _waves(approach, WAVES_APPROACH),
-                    free,
+                    _waves(left_ms, WAVES_LEFT_MS) * known,
                     _waves(table[..., 1], WAVES_PLACE_PX),
                     _waves(table[..., 2], WAVES_PLACE_PX),
+                    table[..., notes.LEFT :],
                 ],
                 -1,
             )
         )
 
     def _own(self, own: Tensor) -> Tensor:
-        presses = own[..., journal.FIRST_PRESS : -1].unflatten(
+        presses = own[..., journal.FIRST_PRESS : journal.FLASHLIGHT].unflatten(
             -1, (journal.PRESSES, journal.PRESS_FACTS)
         )
         ago = presses[..., 0]
@@ -218,7 +221,7 @@ class PlayerNetwork(nn.Module):
                     (presses * units).flatten(-2),
                     _waves(waited_ms, WAVES_MS),
                     _waves(ago, WAVES_MS).flatten(-2),
-                    own[..., -1:],  # Whether there is Flashlight.
+                    own[..., journal.FLASHLIGHT :],
                 ],
                 -1,
             )
@@ -289,10 +292,26 @@ def save_player(path, network: PlayerNetwork) -> None:
     torch.save({"model": network.state_dict(), **facts}, path)
 
 
+# The place among the inputs of a note that was empty in older players.
+_ONCE_EMPTY = notes.LEFT - notes.APPROACH + 2 * len(WAVES_APPROACH)
+
+
+def _widened(weights: dict[str, Tensor]) -> dict[str, Tensor]:
+    """A player from before notes had a light and a time left ignores them."""
+    for name, inputs in (("note", NOTE_INPUTS), ("own", OWN_INPUTS)):
+        weight = weights[f"{name}.0.weight"]
+        missing = inputs - weight.shape[1]
+        if missing and name == "note":
+            empty = slice(_ONCE_EMPTY, _ONCE_EMPTY + 2 * len(WAVES_LEFT_MS))
+            weight[:, empty] = 0
+        weights[f"{name}.0.weight"] = F.pad(weight, (0, missing))
+    return weights
+
+
 def load_player(path, device) -> PlayerNetwork:
     checkpoint = torch.load(path, map_location=device, weights_only=True)
     if checkpoint.get("task") != TASK:
         raise ValueError(f"{path} is not a {TASK} checkpoint")
     network = PlayerNetwork(PlayerShape(**checkpoint["shape"])).to(device)
-    network.load_state_dict(checkpoint["model"])
+    network.load_state_dict(_widened(checkpoint["model"]))
     return network.eval()

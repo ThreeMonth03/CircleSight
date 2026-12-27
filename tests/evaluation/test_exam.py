@@ -39,9 +39,10 @@ def test_the_mods_paper_asks_for_every_possible_combination():
 def test_the_piles_paper_does_not_shift_stacked_notes():
     real = [case for case in pile_cases() if case.source.startswith("#")]
     assert {dict(case.own_values)["stack_leniency"] for case in real} == {0.0}
-    case = next(case for case in pile_cases() if case.source == "pile")
-    table = Table.set_up(case, Rig(Path("unused.pt")))
-    assert table.game.chart.stack_leniency == 0.0
+    for kind in ("pile", "uneven pile"):
+        case = next(case for case in pile_cases() if case.source == kind)
+        table = Table.set_up(case, Rig(Path("unused.pt")))
+        assert table.game.chart.stack_leniency == 0.0
 
 
 def test_a_real_chart_can_get_other_values(monkeypatch):

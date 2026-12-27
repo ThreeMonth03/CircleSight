@@ -6,6 +6,7 @@ import numpy as np
 
 from osu_vision.learned.journal import Journal, View
 from osu_vision.learned.notes import note_table
+from osu_vision.perception.pace import Pace
 from osu_vision.perception.perception import Reading
 
 USUAL_RADIUS_PX = 18.0
@@ -16,6 +17,7 @@ class Situation:
     def __init__(self, flashlight: bool = False):
         self.journal = Journal(flashlight)
         self.radius = USUAL_RADIUS_PX
+        self.pace = Pace()
 
     def read(
         self, captured_ms: float, begin_ms: int, reading: Reading
@@ -27,6 +29,10 @@ class Situation:
         if reading.heads:
             middle = float(np.median([head.radius for head in reading.heads]))
             self.radius += (middle - self.radius) * RADIUS_SHARE
-        view = View(captured_ms, begin_ms, reading.spinning, self.radius)
-        table = note_table(reading.heads, reading.balls)
+        self.pace.add(captured_ms, reading.heads)
+        stay_ms = self.pace.ms
+        view = View(
+            captured_ms, begin_ms, reading.spinning, self.radius, stay_ms
+        )
+        table = note_table(reading.heads, reading.balls, stay_ms)
         return table, self.journal.facts(view)

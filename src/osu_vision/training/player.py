@@ -143,7 +143,7 @@ def mirror(part: Arrays, axis: int) -> None:
     own[..., journal.VELOCITY.start + axis] *= -1
     own[..., journal.BACK.start + axis : journal.BACK.stop : 2] *= -1
     off = journal.FIRST_PRESS + 1 + axis
-    own[..., off : journal.FACTS - 1 : journal.PRESS_FACTS] *= -1
+    own[..., off : journal.FLASHLIGHT : journal.PRESS_FACTS] *= -1
     part["path"][..., axis] *= -1
 
 
