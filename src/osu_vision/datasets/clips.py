@@ -29,7 +29,7 @@ from osu_vision.datasets.scene import (
     Timeline,
     label_moment,
 )
-from osu_vision.datasets.stacking import stacked
+from osu_vision.datasets.stacking import perhaps_unshifted, stacked
 from osu_vision.datasets.style import Style, fit_chart, sample_style
 from osu_vision.frame import HEIGHT, HISTORY_LAGS_MS, WIDTH
 
@@ -42,7 +42,8 @@ FAMILY_SHARES = {
     "jump": 0.1,
     "stream": 0.2,
     "tech": 0.13,
-    "stack": 0.24,
+    "stack": 0.18,
+    "pile": 0.06,
     "slider": 0.09,
     "extreme slider": 0.06,
     "mixed": 0.18,
@@ -125,6 +126,7 @@ def sample_chart(
         chart = practice_chart(family, rng, SECONDS_PER_CHART, level)
     if rng.random() < SPINNER_SHARE:
         chart = with_spinner(chart, rng)
+    chart = perhaps_unshifted(chart, rng)
     return stacked(fit_chart(chart, style))
 
 

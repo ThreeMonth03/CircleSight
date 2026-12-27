@@ -15,7 +15,11 @@ from osu_vision.datasets.patterns import (
     practice_chart,
     with_spinner,
 )
-from osu_vision.datasets.stacking import stack_heights, stacked
+from osu_vision.datasets.stacking import (
+    perhaps_unshifted,
+    stack_heights,
+    stacked,
+)
 from osu_vision.frame import HEAD, HEIGHT, WIDTH
 
 
@@ -50,6 +54,21 @@ def test_families_differ_the_way_their_names_say():
     assert len(np.unique(tech_beats.round(2))) > len(
         np.unique(stream_beats.round(2))
     )
+
+
+def test_a_pile_stays_on_one_spot_without_the_usual_shift():
+    chart = practice_chart("pile", np.random.default_rng(4), 40)
+    _, before = gaps("pile")
+    assert np.median(before) < 3
+    assert stacked(chart).objects == chart.objects
+
+
+def test_some_practised_charts_do_not_shift_their_stacks():
+    chart = practice_chart("stack", np.random.default_rng(4), 10)
+    rng = np.random.default_rng(1)
+    drawn = [perhaps_unshifted(chart, rng) for _ in range(200)]
+    exact = [stacked(one).objects == chart.objects for one in drawn]
+    assert 0 < np.mean(exact) < 0.5
 
 
 def test_extreme_sliders_are_very_long_or_very_fast():

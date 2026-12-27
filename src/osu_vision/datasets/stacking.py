@@ -16,6 +16,11 @@ SAME_PLACE_PX = 3.0
 SHIFT_PER_NOTE = 0.1  # Of the circle radius, up and to the left.
 
 
+# Of the charts that are practised: some authors turn the shift off. With HD
+# such notes are told apart by nothing but how far they have faded.
+UNSHIFTED_SHARE = 0.15
+
+
 def _start(obj: HitObject) -> np.ndarray:
     return np.array([obj.x, obj.y])
 
@@ -72,6 +77,13 @@ def _shifted(obj: HitObject, by: float) -> HitObject:
         return obj
     path = None if obj.path is None else obj.path + np.float32(by)
     return replace(obj, x=obj.x + by, y=obj.y + by, path=path)
+
+
+def perhaps_unshifted(chart: Chart, rng: np.random.Generator) -> Chart:
+    """Practise charts whose stacked notes lie exactly on each other too."""
+    if rng.random() < UNSHIFTED_SHARE:
+        return replace(chart, stack_leniency=0.0)
+    return chart
 
 
 def stacked(chart: Chart) -> Chart:

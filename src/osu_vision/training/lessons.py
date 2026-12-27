@@ -27,7 +27,7 @@ from osu_vision.datasets.patterns import (
     practice_chart,
     with_spinner,
 )
-from osu_vision.datasets.stacking import stacked
+from osu_vision.datasets.stacking import perhaps_unshifted, stacked
 from osu_vision.datasets.style import Style, fit_chart, lab_style, sample_style
 from osu_vision.learned.answer import (
     FARTHEST_MS,
@@ -249,6 +249,7 @@ def sample_game(part: str, rng: np.random.Generator) -> Game:
     chart = with_mods(chart, mods)
     if rng.random() < OWN_VALUES_SHARE:
         chart = with_own_values(chart, rng)
+    chart = perhaps_unshifted(chart, rng)
     style = _look(chart, rng)
     names = split_mods(mods)
     style = replace(style, hidden="HD" in names)
