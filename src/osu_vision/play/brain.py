@@ -42,7 +42,7 @@ class Setup:
         """A lead that somebody gives stays as it is; any other adapts."""
         if given_ms is not None:
             return cls(flashlight, given_ms)
-        lead_ms = delay.lead_ms + delay.shift_ms
+        lead_ms = delay.found_ms + delay.shift_ms
         return cls(flashlight, lead_ms, True, delay.shift_ms)
 
 

@@ -16,9 +16,9 @@ def test_the_delay_survives_a_restart(tmp_path):
         "",
         "[]",
         "{}",
-        '{"lead_ms": null, "shift_ms": 0}',
-        '{"lead_ms": 4000, "shift_ms": 0}',
-        '{"lead_ms": 5}',  # As older versions wrote it.
+        '{"found_ms": null, "shift_ms": 0}',
+        '{"found_ms": 4000, "shift_ms": 0}',
+        '{"lead_ms": 33, "shift_ms": 0}',  # As older versions wrote it.
         "3",
     ],
 )
