@@ -240,6 +240,23 @@ def value_cases() -> tuple[Case, ...]:
     )
 
 
+def slider_cases() -> tuple[Case, ...]:
+    """Sliders to follow for long, for which the dots count."""
+    return tuple(
+        Case(
+            f"{kind} CS{size:g} {'fast' if hard else 'slow'} {mods}".rstrip(),
+            kind,
+            hard,
+            circle_size=size,
+            mods=mods,
+        )
+        for kind in ("maze", "extreme slider", "slider")
+        for mods in ("", "HD", "HR", "DT")
+        for size in (3.0, 4.0, 5.0)
+        for hard in (True, False)
+    )
+
+
 def pile_cases() -> tuple[Case, ...]:
     """Notes exactly on each other, which only their fading tells apart."""
     generated = [
