@@ -269,7 +269,7 @@ class Game:
     def _on_ball(self, slider: HitObject, now: float, spot) -> bool:
         reach = self.chart.radius
         reach *= FOLLOW_RADII if self.play.holding else 1.0
-        return np.hypot(*(slider.position_at(now) - spot)) < reach
+        return bool(np.hypot(*(slider.position_at(now) - spot)) < reach)
 
     def _turn(self, spot) -> float:
         angle = float(np.arctan2(*(spot - OSU_CENTRE)[::-1]))
