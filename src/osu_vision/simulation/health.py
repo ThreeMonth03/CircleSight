@@ -2,8 +2,8 @@
 
 Health drains all the time and every note gives some back. As in lazer, the
 drain is chosen so that a perfect run of this chart just touches a floor,
-which HP 10 puts at 40%. Slider ticks and spinner bonuses are left out, so a
-real map can be a little kinder.
+which HP 10 puts at 40%. Spinner bonuses are left out, so a real map can be a
+little kinder.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from osu_vision.datasets.beatmap import SLIDER, SPINNER, Chart
 
 GREAT_GAIN, OK_GAIN, MEH_GAIN = 0.03, 0.011, 0.002
 TAIL_GAIN = 0.02
+DOT_GAIN, TURN_GAIN = 0.015, 0.02
 COMBO_GAINS = (0.03, 0.05, 0.07)  # Some 50 or miss, some 100, all 300.
 SEARCH_STEPS = 40
 
@@ -27,6 +28,7 @@ def at_difficulty(value: float, low: float, middle: float, high: float):
 class Health:
     def __init__(self, chart: Chart):
         self._cost = at_difficulty(chart.drain_rate, 0.03, 0.125, 0.2)
+        self._check_cost = at_difficulty(chart.drain_rate, 0.02, 0.075, 0.14)
         floor = at_difficulty(chart.drain_rate, 0.99, 0.9, 0.4)
         objects = chart.objects
         self._ends_combo = [
@@ -49,6 +51,11 @@ class Health:
             rows.append((judged_ms - last, gain))
             last = judged_ms
             if obj.kind == SLIDER:
+                dots = [(at_ms, DOT_GAIN) for at_ms in obj.dots_ms]
+                turns = [(at_ms, TURN_GAIN) for at_ms in obj.turns_ms]
+                for at_ms, gain in sorted(dots + turns):
+                    rows.append((at_ms - last, gain))
+                    last = at_ms
                 rows.append((obj.end_ms - last, TAIL_GAIN))
                 last = obj.end_ms
         return np.array(rows).reshape(-1, 2)
@@ -71,6 +78,10 @@ class Health:
 
     def tail_kept(self, now_ms: float) -> None:
         self._change(TAIL_GAIN, now_ms)
+
+    def checked(self, kept: bool, now_ms: float) -> None:
+        """Count a dot or a turn of a slider, which cost the same."""
+        self._change(DOT_GAIN if kept else -self._check_cost, now_ms)
 
     def _change(self, by: float, now_ms: float) -> None:
         self.value = min(1.0, self.value + by)
