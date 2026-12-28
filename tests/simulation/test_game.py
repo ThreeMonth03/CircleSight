@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 import pytest
 
@@ -101,6 +103,7 @@ def test_dots_and_turns_count_only_while_the_slider_is_held():
     assert lost["checks_missed"] == 1
     assert lost["combo"] == 2
     assert lost["accuracy"] == pytest.approx(1 - 30 / 540)
+    assert json.loads(json.dumps(lost)) == lost  # Exams are kept as JSON.
 
 
 def spin(turns_per_minute, *, back_and_forth=False, speed=1.0):

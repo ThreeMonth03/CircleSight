@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from functools import partial
+from itertools import product
 from pathlib import Path
 
 import numpy as np
@@ -72,6 +73,7 @@ class Case:
     mods: str = ""
     # What a real chart gets in place of its own values.
     own_values: tuple[tuple[str, float], ...] = ()
+    turn: int = 0  # Another number draws another chart of the same kind.
 
 
 @dataclass(frozen=True)
@@ -240,6 +242,27 @@ def value_cases() -> tuple[Case, ...]:
     )
 
 
+def slider_cases() -> tuple[Case, ...]:
+    """Sliders to follow for long, for which the dots count."""
+    asked = product(
+        ("maze", "extreme slider", "slider"),
+        ("", "HD", "HR", "DT"),
+        (3.0, 4.0, 5.0),
+        (True, False),
+    )
+    return tuple(
+        Case(
+            f"{kind} CS{size:g} {'fast' if hard else 'slow'} {mods}".rstrip(),
+            kind,
+            hard,
+            circle_size=size,
+            mods=mods,
+            turn=turn,
+        )
+        for turn, (kind, mods, size, hard) in enumerate(asked, 1)
+    )
+
+
 def pile_cases() -> tuple[Case, ...]:
     """Notes exactly on each other, which only their fading tells apart."""
     generated = [
@@ -369,7 +392,10 @@ class Table:
         number = CASES.index(case) if case in CASES else len(CASES)
         if case.source.startswith("#"):
             number = int(case.source[1:])
-        rng = np.random.default_rng((EXAM_SEED + rig.seed, number))
+        drawn = (EXAM_SEED + rig.seed, number)
+        rng = np.random.default_rng(
+            (*drawn, case.turn) if case.turn else drawn
+        )
         chart = _chart(case, rig, rng)
         style = _style(case, chart, rng)
         chart = stacked(fit_chart(chart, style))

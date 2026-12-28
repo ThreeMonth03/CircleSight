@@ -97,9 +97,15 @@ class Writer:
             f"|{p[0]:.1f}:{p[1]:.1f}" for p in np.clip([middle, end], 0, FIELD)
         )
         path = slider_path(curve, self.spot.round(1), length)
-        x, y = map(float, self.spot.round(1))
-        end_ms = self.now + beats * self.beat_ms
-        dots = dots_passed(self.now, end_ms, slides, self.beat_ms)
+        self.along(path, beats * self.beat_ms, slides, self.beat_ms)
+
+    def along(
+        self, path: np.ndarray, lasts_ms: float, slides: int, dot_ms: float
+    ) -> None:
+        """Add a slider with this path, and stay where it ends."""
+        x, y = map(float, path[0])
+        end_ms = self.now + lasts_ms
+        dots = dots_passed(self.now, end_ms, slides, dot_ms)
         combo = self._combo()
         self.objects.append(
             HitObject(
@@ -256,6 +262,69 @@ def extreme_sliders(w: Writer) -> None:
     w.wait(w.rng.choice([0.5, 1.0]))
 
 
+def _wandering(w: Writer, length: float, apart: float) -> np.ndarray:
+    """Corners of a way that turns at right angles and may cross itself."""
+    low, high = np.full(2, MARGIN), FIELD - MARGIN
+    corners, left = [np.clip(w.spot, low, high)], length
+    axis = int(w.rng.integers(2))
+    while left > 1:
+        spot = corners[-1].copy()
+        run = min(left, apart * w.rng.uniform(1, 5))
+        run *= w.rng.choice([-1.0, 1.0])
+        if not low[axis] <= spot[axis] + run <= high[axis]:
+            run = -run
+        spot[axis] = np.clip(spot[axis] + run, low[axis], high[axis])
+        left -= max(1.0, abs(spot[axis] - corners[-1][axis]))
+        corners.append(spot)
+        axis = 1 - axis
+    return np.array(corners)
+
+
+def _winding(w: Writer, length: float, apart: float) -> np.ndarray:
+    """Corners of a way back and forth, in corridors `apart` from each other.
+
+    At the side of the field it comes back between those that are there.
+    """
+    low, high = np.full(2, MARGIN), FIELD - MARGIN
+    along = int(w.rng.integers(2))
+    across = 1 - along
+    reach = w.rng.uniform(0.3, 1.0) * (high - low)[along]
+    start = np.clip(w.spot, low, high)
+    start[along] = w.rng.uniform(low[along], high[along] - reach)
+    ends = start[along], start[along] + reach
+    corners, left = [start], length
+    step = apart * w.rng.choice([-1.0, 1.0])
+    while left > 1:
+        spot = corners[-1].copy()
+        if len(corners) % 2:
+            spot[along] = ends[len(corners) // 2 % 2 == 0]
+        elif low[across] <= spot[across] + step <= high[across]:
+            spot[across] += step
+        else:
+            step = -step
+            spot[across] += step / 2
+        run = np.abs(spot - corners[-1]).sum()
+        share = min(1.0, left / run)
+        corners.append(corners[-1] + share * (spot - corners[-1]))
+        left -= run
+    return np.array(corners)
+
+
+def maze_slider(w: Writer) -> None:
+    """One very long slider whose corridors lie so close that its body is a
+    single blob: only the dots and the ball tell the way."""
+    lasts_ms = w.rng.uniform(1200, 4500)
+    length = lasts_ms * w.rng.uniform(0.3, 1.7)
+    way = _winding if w.rng.random() < 0.6 else _wandering
+    corners = way(w, length, w.rng.uniform(18, 90)).round(1)
+    curve = "L" + "".join(f"|{x}:{y}" for x, y in corners[1:])
+    walked = np.abs(np.diff(corners, axis=0)).sum()
+    path = slider_path(curve, corners[0], float(walked))
+    w.along(path, lasts_ms, 1, w.beat_ms / w.rng.choice([1, 2]))
+    w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
+    w.wait(w.rng.choice([0.5, 1.0]))
+
+
 def tech(w: Writer) -> None:
     """Changing rhythm, spacing and slider speed on almost every note."""
     for _ in range(w.rng.integers(5, 14)):
@@ -291,6 +360,7 @@ FAMILIES: dict[str, dict[Phrase, float]] = {
     "heap": {heap: 0.8, jumps: 0.2},
     "slider": {long_sliders: 0.65, kick_sliders: 0.2, buzz_slider: 0.15},
     "extreme slider": {extreme_sliders: 0.85, jumps: 0.15},
+    "maze": {maze_slider: 0.6, jumps: 0.4},
     "mixed": {
         jumps: 0.22,
         stream: 0.12,
