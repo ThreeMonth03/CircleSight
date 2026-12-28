@@ -185,6 +185,28 @@ def uneven_pile(w: Writer) -> None:
     w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
 
 
+def heap(w: Writer) -> None:
+    """Very short sliders and circles on top of each other, in all directions.
+
+    What is left of the last ones hides the next, as at 133 s of Nhelv.
+    """
+    middle, gap = w.spot.copy(), w.rng.choice([0.25, 0.5], p=[0.8, 0.2])
+    spread, sliders = w.rng.uniform(6, 30), w.rng.uniform(0.5, 1.0)
+    for _ in range(w.rng.integers(6, 32)):
+        beside = middle + w.rng.normal(0, spread, 2).clip(-50, 50)
+        w.spot = beside.clip(MARGIN, FIELD - MARGIN)
+        w.heading = w.rng.uniform(0, 6.3)
+        if w.rng.random() < sliders:
+            lasts = w.rng.uniform(0.3, 0.8) * gap
+            w.slider(lasts, w.rng.uniform(10, 60))
+            w.wait(gap - lasts)
+        else:
+            w.circle()
+            w.wait(gap)
+    w.spot = middle
+    w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
+
+
 def kick_sliders(w: Writer) -> None:
     """Very short sliders, each a quarter note long."""
     distance = w.rng.uniform(*w.level.jump_px) * 0.7
@@ -263,6 +285,7 @@ FAMILIES: dict[str, dict[Phrase, float]] = {
     "stack": {stack: 0.7, burst: 0.2, jumps: 0.1},
     "pile": {pile: 0.8, jumps: 0.2},
     "uneven pile": {uneven_pile: 0.75, pile: 0.1, jumps: 0.15},
+    "heap": {heap: 0.8, jumps: 0.2},
     "slider": {long_sliders: 0.65, kick_sliders: 0.2, buzz_slider: 0.15},
     "extreme slider": {extreme_sliders: 0.85, jumps: 0.15},
     "mixed": {

@@ -18,6 +18,9 @@ from osu_vision.perception.reading import Detection
 SAME_PX, ALONE_PX = 3.0, 8.0
 LOST_MS = 60.0  # A note unseen for so long is finished.
 CLEAR, CLEAR_HIDDEN = (0.08, 0.9), (0.45, 0.85)  # Approaches that read well.
+# A background that shows during breaks holds shapes that look like notes, but
+# they score about 0.5. Of the real notes, 99 in 100 score more than this.
+SURE = 0.6
 GROWN = 0.03  # An approach that rises by more belongs to another note.
 FEWEST_LOOKS, MOST_BENT = 4, 0.02
 # How far a note must be followed. Notes with HD that hide each other look like
@@ -68,7 +71,8 @@ class Pace:
     def add(self, now_ms: float, heads: Sequence[Detection]) -> None:
         for head in heads:
             first, last = CLEAR_HIDDEN if head.hidden else CLEAR
-            if first < head.approach < last and self._alone(head, heads):
+            clear = first < head.approach < last and head.score > SURE
+            if clear and self._alone(head, heads):
                 self._look(now_ms, head)
         finished = [
             one for one in self._watched if now_ms - one.looks[-1][0] > LOST_MS

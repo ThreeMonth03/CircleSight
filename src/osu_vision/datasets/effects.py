@@ -11,9 +11,11 @@ import numpy as np
 LIGHT_MS = 1400.0  # The coloured ring a hit leaves behind.
 BURST_MS = 240.0
 FOLLOW_MS = 180.0
+BODY_FADE_MS = 40.0  # What is left of a slider after its end.
 SNAKE_SHARE = 1 / 3  # Of the approach time; then the whole slider shows.
 # Notes stay darker until they can be hit, which is 400 ms early.
 DIM, DIM_UNTIL_MS, UNDIM_MS = 195 / 255, 400.0, 100.0
+TICK_EVERY_MS = 330.0  # One beat at 180 BPM; the chart is not asked.
 POINT_GAP, POINT_LEAD_MS = 32.0, 800.0  # Osu pixels between follow points.
 
 
@@ -40,6 +42,11 @@ def burst(elapsed: float) -> tuple[float, float]:
     return 1 + 0.4 * _slowing(elapsed / BURST_MS), 1 - elapsed / BURST_MS
 
 
+def body_left(ended: float) -> float:
+    """How much of a slider body still shows; `ended` counts from its end."""
+    return float(np.clip(1 - ended / BODY_FADE_MS, 0, 1))
+
+
 def follow_circle(elapsed: float, ended: float) -> tuple[float, float]:
     """The ring around a held slider ball; `ended` counts from its end."""
     if ended > 0:
@@ -58,6 +65,17 @@ def snaked(slider, now: float, preempt: float) -> tuple[float, float]:
         return 0.0, 1.0
     gone = float(np.clip(1 - (slider.end_ms - now) / span, 0, 1))
     return (gone, 1.0) if slider.slides % 2 else (0.0, 1 - gone)
+
+
+def ticks(slider, now: float) -> list:
+    """The dots of a slider that are still to be collected."""
+    span = (slider.end_ms - slider.start_ms) / slider.slides
+    begun = 0.0
+    if now > slider.start_ms and span > 0:
+        begun = slider.start_ms + (now - slider.start_ms) // span * span
+    begun = max(begun, slider.start_ms)
+    times = np.arange(TICK_EVERY_MS, span - 10, TICK_EVERY_MS) + begun
+    return [slider.position_at(time) for time in times if time > now]
 
 
 def follow_points(first, second, now: float, style) -> list[tuple]:

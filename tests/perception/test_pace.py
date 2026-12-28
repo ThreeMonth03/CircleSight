@@ -40,3 +40,13 @@ def test_another_map_is_noticed_after_a_few_notes():
     then = watch(pace, 600.0, 16)
     watch(pace, 300.0, 6, then)
     assert pace.ms == pytest.approx(300.0, rel=0.05)
+
+
+def test_shapes_in_a_background_teach_nothing():
+    """During a break in Nhelv a chessboard passed for slow notes."""
+    pace = Pace()
+    then = watch(pace, 500.0, 16)
+    for age in np.arange(0, 9000, 16.0):
+        shape = Detection(143, 43, 0.5, 0.7 - 0.4 * (age % 1000) / 1000)
+        pace.add(then + age, [shape])
+    assert pace.ms == pytest.approx(500.0, rel=0.05)

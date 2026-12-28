@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-import cv2
 import numpy as np
 
 from osu_vision.datasets import effects
+from osu_vision.datasets.backdrop import sample_backdrop
 from osu_vision.datasets.beatmap import Chart, approach_rate_for
 from osu_vision.datasets.mods import SPEEDS
-from osu_vision.frame import CENTRE_X, CENTRE_Y, HEIGHT, WIDTH
+from osu_vision.frame import CENTRE_X, CENTRE_Y
 
 # AR0 with HT (2400 ms) to AR10 with DT (300 ms), and CS0 (54.4) to CS10 (9.6),
 # with a margin.
@@ -34,14 +34,16 @@ class Skin:
     thickness: float = 0.11
     approach_thickness: float = 0.07
     # The slider border lies between these radii; the body is lit inside.
-    border: tuple[float, float] = (0.95, 0.79)
+    # From `LegacySliderBody` of the game: 59 / 64, and 1 - 0.1875.
+    border: tuple[float, float] = (0.922, 0.8125)
     shade: int = 6
     glow: int = 38
     tinted_body: bool = False
     digit_size: float = 0.75  # 0 hides the numbers.
-    lights: bool = True  # Coloured rings that hits leave behind.
+    lights: bool = False  # Coloured rings that hits leave behind.
     follow_circle: float = 1.7  # Radii; 0 hides it.
     follow_points: bool = True
+    shows_great: bool = False  # Many skins leave a 300 without a mark.
     # In osu! pixels. The lab skin shows a small dot in an empty field.
     spinner_dot: float = 8.0
     disc: float = 0.0
@@ -106,14 +108,6 @@ class Style:
         return float(np.clip(1 - gone, 0, 1)) ** 2
 
 
-def _background(rng: np.random.Generator) -> np.ndarray:
-    if rng.random() < 0.55:
-        return np.zeros((HEIGHT, WIDTH, 3), np.uint8)
-    size = (WIDTH, HEIGHT)
-    coarse = rng.integers(0, rng.integers(8, 75), (4, 5, 3)).astype(np.uint8)
-    return cv2.resize(coarse, size, interpolation=cv2.INTER_CUBIC)
-
-
 def _skin(rng: np.random.Generator) -> Skin:
     edge = rng.uniform(0.88, 1.0)
     return Skin(
@@ -131,6 +125,7 @@ def _skin(rng: np.random.Generator) -> Skin:
         lights=rng.random() < 0.8,
         follow_circle=(rng.random() < 0.75) * rng.uniform(1.4, 2.4),
         follow_points=rng.random() < 0.7,
+        shows_great=rng.random() < 0.25,
         spinner_dot=float(rng.choice([8.0, rng.uniform(5, 24)])),
         disc=(rng.random() < 0.4) * rng.uniform(50, 200),
         disc_shade=int(rng.integers(20, 200)),
@@ -163,7 +158,7 @@ def sample_style(rng: np.random.Generator) -> Style:
         scale=rng.uniform(0.44, 0.53),
         shift=np.array([CENTRE_X, CENTRE_Y]) + rng.uniform(-9, 9, 2),
         mirror=np.where(rng.random(2) < 0.5, -1, 1),
-        background=_background(rng),
+        background=sample_backdrop(rng),
         palette=palette,
         skin=_skin(rng),
         hidden=rng.random() < HIDDEN_SHARE,

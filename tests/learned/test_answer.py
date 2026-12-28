@@ -72,3 +72,10 @@ def test_the_cursor_follows_the_way_within_the_limits_of_a_hand():
     assert x[-1] > x[0] + 50
     assert speed.max() <= MotionLimits.speed_px_ms + 1e-6
     assert np.diff(speed).max() <= MotionLimits.acceleration_px_ms2 + 1e-6
+
+
+def test_a_key_stays_down_until_the_next_press_whatever_is_asked_for():
+    """A turn of a slider looks a little like its end."""
+    commands = told(answer([30], held=False))
+    first = round(30 - (BEGIN_MS - CAPTURED_MS)) + 1
+    assert all(command.pressed for command in commands[first:])

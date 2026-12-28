@@ -175,13 +175,11 @@ class Teacher(Controller):
         motion.position, motion.velocity, motion.acceleration = (
             journal.motion()
         )
-        self._press_count, self._let_go = journal.count, not journal.held
-        self._press_until, self.presses = -inf, []
+        self._press_count, self._holding = journal.count, journal.held
+        self.presses = []
         if journal.presses:
             at_ms, spot = journal.presses[-1].at_ms, journal.presses[-1].spot
             self.presses = [Press(at_ms, spot.real, spot.imag, False)]
-            if journal.held:
-                self._press_until = at_ms + self.timing.tap_ms
 
     def _take_up_holds(self, now_ms: float) -> None:
         """The slider or spinner that is going on."""
@@ -211,8 +209,7 @@ class Shake:
     late_ms: float = 9.0
     dropped: float = 0.02
     dropped_ms: float = 60.0
-    extra: float = 0.003  # A press that nobody asked for,
-    extra_ms: int = 60  # held for this long.
+    extra: float = 0.003  # A press that nobody asked for.
 
 
 class UnsteadyHands:
@@ -243,7 +240,9 @@ class UnsteadyHands:
             for tick in range(begin_ms, begin_ms + length)
         ]
         commands = self._wander(commands)
-        if rng.random() < shake.extra and not commands[0].pressed:
+        if rng.random() < shake.extra and commands[0].press == (
+            commands[-1].press
+        ):
             commands = self._press_more(commands)
         return commands
 
@@ -274,13 +273,8 @@ class UnsteadyHands:
 
     def _press_more(self, commands: list[Command]) -> list[Command]:
         first = int(self._rng.integers(0, 30))
-        until = first + self._shake.extra_ms
         return [
-            replace(
-                command,
-                press=command.press + 1,
-                pressed=command.pressed or tick < until,
-            )
+            replace(command, press=command.press + 1, pressed=True)
             if tick >= first
             else command
             for tick, command in enumerate(commands)

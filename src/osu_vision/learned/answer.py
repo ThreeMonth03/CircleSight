@@ -19,15 +19,16 @@ BINS = FARTHEST_MS // BIN_MS + 1  # The last one means: not that soon.
 NOTED = 2  # The next presses that are told.
 SMOOTH_MS = 7
 APART_MS = 25  # At least, between two presses.
-TAP_MS = 30  # A key stays down at least this long,
-CLEAR_MS = 45  # and never goes down again this shortly before a press.
+CLEAR_MS = (
+    45  # Without a press of its own, no key goes down so shortly before.
+)
 
 
 @dataclass(frozen=True)
 class Answer:
     path: np.ndarray  # [KNOTS, 2], from where the cursor is.
     press: np.ndarray  # [NOTED, BINS], log odds.
-    keys: np.ndarray  # [KNOTS], log odds that a key is held.
+    keys: np.ndarray  # [KNOTS], log odds that a key should be down.
 
 
 def press_ms(odds: np.ndarray, earliest: float) -> float | None:
@@ -71,29 +72,34 @@ def _way(path: np.ndarray, here: complex) -> list[complex]:
 
 
 class _Fingers:
-    """Decides for every tick whether a key is down."""
+    """Decides for every tick whether a key is down.
+
+    Once down it stays so until the other key takes over at the next press.
+    Letting go wins nothing, and loses a slider that is not over yet.
+    """
 
     def __init__(self, keys: np.ndarray, due: list[int], journal: Journal):
         self._wanted = keys > 0
         self._due = due
-        self._pressed_at = -TAP_MS
         self.count, self.down = journal.count, journal.held
 
     def move(self, tick: int) -> None:
         if self._due and tick >= self._due[0]:
             self._due.pop(0)
             self.count += 1
-            self.down, self._pressed_at = True, tick
-        elif tick - self._pressed_at >= TAP_MS:
-            self.down = self._holds(tick)
+            self.down = True
+        elif not self.down:
+            self.down = self._goes_down(tick)
 
-    def _holds(self, tick: int) -> bool:
+    def _goes_down(self, tick: int) -> bool:
+        """Without a press of its own; it must not hit a note early."""
         knot = min(tick // KNOT_MS, KNOTS - 1)
-        if not self._wanted[knot] or self.down:
-            return bool(self._wanted[knot])
-        # Going down without a press of its own must not hit a note early.
         clear = not self._due or self._due[0] - tick >= CLEAR_MS
-        return knot > 0 and bool(self._wanted[knot - 1]) and clear
+        return (
+            knot > 0
+            and bool(self._wanted[knot - 1 : knot + 1].all())
+            and clear
+        )
 
 
 def _hand(journal: Journal) -> Motion:
