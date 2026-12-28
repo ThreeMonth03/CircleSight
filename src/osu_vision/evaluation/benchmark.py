@@ -11,7 +11,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from itertools import product
 
-from osu_vision.datasets.library import BEYOND, entries, held_out
+from osu_vision.datasets.library import (
+    BEYOND,
+    GIMMICK,
+    entries,
+    held_out,
+)
 from osu_vision.datasets.patterns import Level
 from osu_vision.evaluation.exam import Case, slider_cases
 
@@ -122,6 +127,10 @@ def groups() -> tuple[Group, ...]:
         Group(
             "beyond 10 stars",
             _songs([entry.map for entry in entries(BEYOND)], BEYOND_MODS),
+        ),
+        Group(
+            "gimmicks",
+            _songs([entry.map for entry in entries(GIMMICK)], ("", "HD")),
         ),
         Group("pairs", _pairs()),
         Group("mazes", tuple(c for c in slider_cases() if c.source == "maze")),
