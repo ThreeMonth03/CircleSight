@@ -10,6 +10,7 @@ from osu_vision.learned.network import (
     PlayerShape,
     load_player,
     save_player,
+    telling,
 )
 from osu_vision.learned.torch_player import TorchPlayer
 
@@ -135,3 +136,18 @@ def test_an_older_player_does_not_mind_what_it_was_never_told(tmp_path):
     unknown = play(TorchPlayer(path).begin(), (times, table, own))
     for one, other in zip(known, unknown, strict=True):
         assert np.allclose(one.press, other.press)
+
+
+def test_a_player_that_is_to_tell_more_presses_keeps_what_it_knows(tmp_path):
+    before = load_player(a_player(tmp_path), "cpu")
+    after = telling(before, before.shape.noted + 3)
+    game = a_game(PICTURES)
+    given = [torch.from_numpy(part).float()[None] for part in game]
+    with torch.no_grad():
+        old, new = before(*given), after.eval()(*given)
+    assert torch.equal(old[0], new[0])
+    assert torch.equal(old[2], new[2])
+    known = before.shape.noted
+    assert new[1].shape[-2] == known + 3
+    assert torch.equal(old[1], new[1][..., :known, :])
+    assert torch.equal(new[1][..., known, :], old[1][..., -1, :])

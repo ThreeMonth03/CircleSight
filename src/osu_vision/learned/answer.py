@@ -16,9 +16,9 @@ PATH_UNIT_PX = 16.0
 FARTHEST_MS = 200  # Presses are told up to this long after the picture.
 BIN_MS = 2
 BINS = FARTHEST_MS // BIN_MS + 1  # The last one means: not that soon.
-NOTED = 2  # The next presses that are told.
+NOTED = 6  # The next presses that are told, for four of them in one plan.
 SMOOTH_MS = 7
-APART_MS = 25  # At least, between two presses.
+APART_MS = 10  # At least, between two presses: 1000 BPM asks for 15.
 CLEAR_MS = (
     45  # Without a press of its own, no key goes down so shortly before.
 )
@@ -27,7 +27,7 @@ CLEAR_MS = (
 @dataclass(frozen=True)
 class Answer:
     path: np.ndarray  # [KNOTS, 2], from where the cursor is.
-    press: np.ndarray  # [NOTED, BINS], log odds.
+    press: np.ndarray  # [presses, BINS], log odds. Older players told two.
     keys: np.ndarray  # [KNOTS], log odds that a key should be down.
 
 
@@ -47,12 +47,15 @@ def press_ms(odds: np.ndarray, earliest: float) -> float | None:
 
 def _press_ticks(press: np.ndarray, waited: float) -> list[int]:
     """Ticks of the plan, which begins `waited` ms after the picture."""
-    first = press_ms(press[0], waited)
-    if first is None:
-        return []
-    second = press_ms(press[1], first + APART_MS)
-    times = [first] if second is None else [first, second]
-    return [round(time - waited) for time in times]
+    ticks: list[int] = []
+    earliest = waited
+    for odds in press:
+        time = press_ms(odds, earliest)
+        if time is None:
+            break
+        ticks.append(round(time - waited))
+        earliest = time + APART_MS
+    return ticks
 
 
 def _way(path: np.ndarray, here: complex) -> list[complex]:

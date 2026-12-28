@@ -21,6 +21,7 @@ from osu_vision.evaluation.exam import (
     mod_cases,
     pile_cases,
     sit,
+    stream_cases,
     value_cases,
     world_cup_cases,
 )
@@ -36,6 +37,7 @@ PAPERS = {
     "mods": mod_cases,
     "values": value_cases,
     "piles": pile_cases,
+    "streams": stream_cases,
 }
 
 

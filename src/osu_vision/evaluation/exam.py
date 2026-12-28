@@ -30,6 +30,7 @@ from osu_vision.datasets.patterns import (
     EASY,
     HARD,
     Difficulty,
+    Level,
     practice_chart,
 )
 from osu_vision.datasets.stacking import stacked
@@ -72,6 +73,8 @@ class Case:
     mods: str = ""
     # What a real chart gets in place of its own values.
     own_values: tuple[tuple[str, float], ...] = ()
+    # Of a generated chart, in place of what `hard` stands for.
+    level: Level | None = None
 
 
 @dataclass(frozen=True)
@@ -240,6 +243,29 @@ def value_cases() -> tuple[Case, ...]:
     )
 
 
+STREAM_GAPS_MS = 42, 33, 25, 20, 15  # The last one is 1000 BPM.
+STREAM_STEPS_PX = {"close": (5.0, 15.0), "wide": (20.0, 40.0)}
+
+
+def stream_cases() -> tuple[Case, ...]:
+    """Streams up to speeds that nobody has mapped."""
+    return tuple(
+        Case(
+            f"stream {gap} ms {name} {mods} {turn}".replace("  ", " "),
+            "stream",
+            approach_rate=10.0,
+            mods=mods,
+            level=Level(
+                (15_000 / gap, 15_000 / gap), (60, 180), steps, (90, 200)
+            ),
+        )
+        for gap in STREAM_GAPS_MS
+        for name, steps in STREAM_STEPS_PX.items()
+        for mods in ("", "HD")
+        for turn in "ABC"
+    )
+
+
 def pile_cases() -> tuple[Case, ...]:
     """Notes exactly on each other, which only their fading tells apart."""
     generated = [
@@ -299,7 +325,7 @@ def _notes(case: Case, rig: Rig, rng: np.random.Generator) -> Chart:
         return _from_library(case, rig, rng)
     difficulty = Difficulty(case.approach_rate, case.circle_size)
     if not case.source.startswith("["):
-        level = HARD_EXAM if case.hard else EASY
+        level = case.level or (HARD_EXAM if case.hard else EASY)
         return practice_chart(case.source, rng, rig.seconds, level, difficulty)
     archive = load_archive(BEATMAPS / f"{HELD_OUT_ARCHIVE}.osz")
     chart = next(c for c in archive if case.source in c.name)

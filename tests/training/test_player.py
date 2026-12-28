@@ -39,7 +39,9 @@ SETTINGS = Settings(
     games=2,
     pictures=5,
     device="cpu",
-    shape=PlayerShape(width=PER_HEAD, heads=1, depth=1, pictures=5),
+    shape=PlayerShape(
+        width=PER_HEAD, heads=1, depth=1, pictures=5, noted=NOTED
+    ),
 )
 
 
@@ -176,7 +178,7 @@ def test_what_is_written_down_can_be_carried_out_again():
         for t in range(100)
     ]
     path, press, keys = write_down(shown, 1000.0, 1020, log)
-    assert press.tolist() == [51, -1]
+    assert press.tolist() == [51] + [-1] * (NOTED - 1)
     odds = press_chances(torch.from_numpy(press)).clamp_min(1e-9).log()
     answer = Answer(path / PATH_UNIT_PX, odds.numpy(), 20 * keys - 10)
     done = carry_out(answer, 1000.0, 1020, log)
@@ -186,11 +188,13 @@ def test_what_is_written_down_can_be_carried_out_again():
 
 
 def test_the_loss_is_least_for_the_answer_of_the_teacher():
-    path, press = torch.zeros(1, 1, KNOTS, 2), torch.tensor([[[40.0, -1.0]]])
+    path = torch.zeros(1, 1, KNOTS, 2)
+    press = torch.tensor([[[40.0] + [-1.0] * (NOTED - 1)]])
     keys, held = torch.zeros(1, 1, KNOTS), torch.full((1, 1, KNOTS), -9.0)
 
     def answer(at_ms, second=BINS - 1, aside=0.0):
         odds = torch.full((1, 1, NOTED, BINS), -9.0)
+        odds[..., 2:, -1] = 9
         odds[..., 0, round(at_ms / BIN_MS)] = 9
         odds[..., 1, second] = 9
         return torch.full((1, 1, KNOTS, 2), aside), odds, held

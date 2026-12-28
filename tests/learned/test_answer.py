@@ -46,6 +46,13 @@ def test_it_presses_when_the_player_says():
     assert pressed_at(told(answer([40, 72]))) == pytest.approx([40, 72], abs=1)
 
 
+def test_one_plan_holds_every_press_of_the_fastest_stream():
+    presses = [22, 37, 52, 67, 82]
+    assert pressed_at(told(answer(presses))) == pytest.approx(
+        [p for p in presses if p < BEGIN_MS - CAPTURED_MS + 64], abs=1
+    )
+
+
 def test_a_press_that_is_already_late_comes_at_once():
     assert pressed_at(told(answer([6]))) == [20]
 

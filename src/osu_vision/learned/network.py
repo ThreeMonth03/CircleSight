@@ -7,14 +7,14 @@ too: what a note said 400 ms ago arrives turned by those 400 ms.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
 
 from osu_vision.learned import journal, notes
-from osu_vision.learned.answer import BINS, KNOTS, NOTED
+from osu_vision.learned.answer import BINS, KNOTS
 
 TASK = "player"
 SEATS = 1 + notes.HEADS + notes.BALLS  # The player itself comes first.
@@ -46,6 +46,7 @@ class PlayerShape:
     depth: int = 4
     pictures: int = 160  # How many of them it remembers, unless they are
     longest_ms: float = 3400.0  # older: at few pictures per second.
+    noted: int = 2  # The next presses that it tells.
 
 
 def _waves(x: Tensor, lengths: tuple[float, ...]) -> Tensor:
@@ -159,7 +160,7 @@ class PlayerNetwork(nn.Module):
         self.norm = _RMSNorm(width)
         self.path = nn.Linear(width, 2 * KNOTS)
         self.keys = nn.Linear(width, KNOTS)
-        self.press = nn.Linear(width, NOTED * BINS)
+        self.press = nn.Linear(width, shape.noted * BINS)
         nn.init.zeros_(self.path.weight)
         nn.init.zeros_(self.path.bias)
 
@@ -231,7 +232,8 @@ class PlayerNetwork(nn.Module):
         """Path, presses and keys, from the seat of the player itself."""
         x = self.norm(x)
         path = self.path(x).unflatten(-1, (KNOTS, 2))
-        return path, self.press(x).unflatten(-1, (NOTED, BINS)), self.keys(x)
+        press = self.press(x).unflatten(-1, (self.shape.noted, BINS))
+        return path, press, self.keys(x)
 
     def forward(self, times: Tensor, table: Tensor, own: Tensor):
         """Whole games at once, every picture seeing only earlier ones.
@@ -306,6 +308,22 @@ def _widened(weights: dict[str, Tensor]) -> dict[str, Tensor]:
             weight[:, empty] = 0
         weights[f"{name}.0.weight"] = F.pad(weight, (0, missing))
     return weights
+
+
+def telling(network: PlayerNetwork, noted: int) -> PlayerNetwork:
+    """The same player, but it tells more presses.
+
+    Those that it never told begin like the last one that it did.
+    """
+    before = network.shape.noted
+    taught = PlayerNetwork(replace(network.shape, noted=noted))
+    weights = dict(network.state_dict())
+    for name in ("press.weight", "press.bias"):
+        rows = weights[name].unflatten(0, (before, BINS))
+        chosen = [min(row, before - 1) for row in range(noted)]
+        weights[name] = rows[chosen].flatten(0, 1)
+    taught.load_state_dict(weights)
+    return taught
 
 
 def load_player(path, device) -> PlayerNetwork:

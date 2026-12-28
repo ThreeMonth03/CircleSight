@@ -13,6 +13,7 @@ from osu_vision.training.lessons import (
     TOP_SPEED,
     draw_mods,
     hurried,
+    rush,
     with_own_values,
 )
 
@@ -83,3 +84,11 @@ def test_hurried_charts_stay_within_what_can_be_played(mods):
 def test_a_chart_at_the_limit_is_not_hurried():
     chart = a_chart(gap_ms=40)
     assert hurried(chart, np.random.default_rng(0)) is chart
+
+
+def test_a_rush_reaches_the_speed_that_nobody_has_mapped():
+    rng = np.random.default_rng(0)
+    made = [rush(rng) for _ in range(200)]
+    gaps = [np.diff([o.start_ms for o in one.objects]).min() for one in made]
+    assert 15 - 0.1 < min(gaps) < 18
+    assert max(gaps) > 40

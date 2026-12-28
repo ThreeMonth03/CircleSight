@@ -19,12 +19,19 @@ from torch.nn import functional
 from osu_vision.datasets.library import EXAM, TRAINING, entries
 from osu_vision.frame import HEIGHT, WIDTH
 from osu_vision.learned import journal, notes
-from osu_vision.learned.answer import BIN_MS, BINS, KNOTS, PATH_UNIT_PX
+from osu_vision.learned.answer import (
+    BIN_MS,
+    BINS,
+    KNOTS,
+    NOTED,
+    PATH_UNIT_PX,
+)
 from osu_vision.learned.network import (
     PlayerNetwork,
     PlayerShape,
     load_player,
     save_player,
+    telling,
 )
 from osu_vision.paths import CHECKPOINTS, LESSONS
 from osu_vision.simulation.shared_eyes import SharedEyes
@@ -50,7 +57,10 @@ HIDDEN_SHARE = 0.3  # A game with more hidden notes counts as one with HD.
 PRESS_SPREAD_BINS = 0.8
 SOON_MS = 60.0  # Presses this soon after the plan begins are examined.
 RIGHT_MS = 12.0
-WEIGHTS = 0.3, 1.0, 0.3, 0.5  # Path, next press, the one after, keys.
+PATH_WEIGHT, KEYS_WEIGHT = 0.3, 0.5
+# Of the next press, the one after it and so on. The later ones are carried
+# out only in the fastest streams, or when the next plan is late.
+PRESS_WEIGHTS = 1.0, 0.3, 0.2, 0.1, 0.1, 0.1
 
 
 @dataclass(frozen=True)
@@ -69,7 +79,9 @@ class Settings:
     start_from: str = ""  # A trained player to improve, or a fresh start.
     workers: int = 24
     device: str = "cuda"
-    shape: PlayerShape = field(default_factory=PlayerShape)
+    shape: PlayerShape = field(
+        default_factory=lambda: PlayerShape(noted=NOTED)
+    )
 
     @property
     def all_chunks(self) -> int:
@@ -158,8 +170,11 @@ def player_loss(answer, path, press, keys) -> torch.Tensor:
     odds = told_press.log_softmax(-1)
     surprise = -(press_chances(press) * odds).sum(-1).flatten(0, -2).mean(0)
     held = functional.binary_cross_entropy_with_logits(told_keys, keys)
-    parts = (off.sum(-1) * nearer).mean(), surprise[0], surprise[1], held
-    return torch.stack(parts) @ off.new_tensor(WEIGHTS)
+    return (
+        PATH_WEIGHT * (off.sum(-1) * nearer).mean()
+        + surprise @ surprise.new_tensor(PRESS_WEIGHTS)
+        + KEYS_WEIGHT * held
+    )
 
 
 def press_chances(press: torch.Tensor) -> torch.Tensor:
@@ -200,6 +215,7 @@ class Trainer(Learner):
         model = PlayerNetwork(settings.shape).to(settings.device)
         if settings.start_from:
             known = load_player(settings.start_from, settings.device)
+            known = telling(known, settings.shape.noted)
             model.load_state_dict(known.state_dict())
         kept = asdict(settings)
         for name in ("workers", "device"):

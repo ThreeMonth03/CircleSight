@@ -74,6 +74,10 @@ MOST_AT_ONCE, SLOWEST_PREEMPT_MS = 18, 1800.0
 # the fastest that people play.
 HURRIED_SHARE = 0.2
 TOP_SPEED, SHORTEST_GAP_MS = 2.0, 42.0
+# Streams that nobody has mapped, of up to 1000 BPM: a note every 15 ms.
+RUSH_SHARE = 0.05
+RUSH = Level((320, 1000), (60, 180), (4, 40), (90, 200))
+RUSH_RATES = 9.5, 11.0  # Slower ones would bury each other.
 # Few charts of the library are slow, but people play many that are.
 SLOW_SHARE = 0.3
 SLOW_FAMILIES = {
@@ -212,6 +216,15 @@ def _generated_chart(slow: bool, rng: np.random.Generator) -> Chart:
     return practice_chart(family, rng, seconds, level, difficulty)
 
 
+def rush(rng: np.random.Generator) -> Chart:
+    """Streams faster than people play them, at any speed up to the limit."""
+    difficulty = Difficulty(
+        float(rng.uniform(*RUSH_RATES)), float(rng.uniform(3, 5.5))
+    )
+    seconds = rng.uniform(*SECONDS)
+    return practice_chart("stream", rng, seconds, RUSH, difficulty)
+
+
 def draw_mods(rng: np.random.Generator, calm: bool = False) -> str:
     """Any mods that go together; calm charts are not made faster."""
     hidden = "HD" if rng.random() < HIDDEN_CHANCE else ""
@@ -253,7 +266,9 @@ def sample_game(part: str, rng: np.random.Generator) -> Game:
     calm = slow and rng.random() < 0.5
     mods = draw_mods(rng, calm)
     library = SLOW_LIBRARY_SHARE if slow else LIBRARY_SHARE
-    if rng.random() < library:
+    if not slow and rng.random() < RUSH_SHARE:
+        chart, mods = rush(rng), "HD" if rng.random() < HIDDEN_CHANCE else ""
+    elif rng.random() < library:
         chart = _real_chart(part, slow, rng)
     else:
         chart = _generated_chart(slow, rng)
