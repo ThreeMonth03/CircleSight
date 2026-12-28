@@ -7,9 +7,8 @@ import argparse
 from collections import Counter
 
 from osu_vision.datasets.library import (
-    EXAM,
+    HELD_OUT,
     TRAINING,
-    WORLD_CUP,
     fetch,
 )
 
@@ -20,7 +19,7 @@ def main(arguments: list[str]) -> None:
     )
     parser.parse_args(arguments)
     counts = Counter()
-    for entry, outcome in fetch((TRAINING, EXAM, WORLD_CUP)):
+    for entry, outcome in fetch((TRAINING, *HELD_OUT)):
         counts["saved" if outcome == "ok" else "refused"] += 1
         if outcome != "ok":
             print(f"{entry.map} {entry.name}: {outcome}")

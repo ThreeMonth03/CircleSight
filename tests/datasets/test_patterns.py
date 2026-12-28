@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -61,6 +63,16 @@ def test_a_pile_stays_on_one_spot_without_the_usual_shift():
     _, before = gaps("pile")
     assert np.median(before) < 3
     assert stacked(chart).objects == chart.objects
+
+
+def test_a_pair_is_two_notes_on_one_spot_and_then_a_rest():
+    chart = practice_chart(
+        "pair", np.random.default_rng(3), 20, replace(HARD, bpm=(750, 750))
+    )
+    times = np.array([o.start_ms for o in chart.objects if o.kind == CIRCLE])
+    waits = np.diff(times)
+    assert waits[::2] == pytest.approx(20.0)
+    assert (waits[1::2] >= 200).all()
 
 
 def test_an_uneven_pile_changes_its_rhythm_on_one_spot():

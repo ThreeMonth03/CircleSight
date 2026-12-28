@@ -23,6 +23,7 @@ from osu_vision.datasets.library import (
     WORLD_CUP,
     Entry,
     entries,
+    held_out,
     read,
 )
 from osu_vision.datasets.mods import split_mods, with_mods
@@ -77,6 +78,7 @@ class Case:
     # Of a generated chart, in place of what `hard` stands for.
     level: Level | None = None
     turn: int = 0  # Another number draws another chart of the same kind.
+    whole: bool = False  # Of a real chart, instead of an excerpt.
 
 
 @dataclass(frozen=True)
@@ -330,9 +332,10 @@ def _chart(case: Case, rig: Rig, rng: np.random.Generator) -> Chart:
 
 
 def _from_library(case: Case, rig: Rig, rng: np.random.Generator) -> Chart:
-    """An excerpt that starts anywhere but in the last seconds."""
-    listed = entries(EXAM) + entries(WORLD_CUP)
-    chart = next(read(e) for e in listed if case.source == f"#{e.map}")
+    """An excerpt that starts anywhere but in the last seconds, or all."""
+    chart = read(held_out(int(case.source[1:])))
+    if case.whole:
+        return chart
     times = np.array([obj.start_ms for obj in chart.objects])
     latest = max(times[0], times[-1] - 1000 * rig.seconds)
     start = rng.choice(times[times <= latest])

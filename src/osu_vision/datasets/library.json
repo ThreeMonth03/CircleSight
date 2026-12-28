@@ -2480,5 +2480,14 @@
   {"map": 4043359, "md5": "9bfa909bffb8b31a365be56b023b4547", "stars": 14.52, "name": "katagiri - Kyuukou [Echoes of the Forgotten]", "mods": "HRDT"},
   {"map": 6042719, "md5": "f7feb49b0ae7ba20569a3623e0ecec12", "stars": 14.67, "name": "Kneel Before The Death - I Am The One [Reclaiming My Throne]", "mods": "DT"},
   {"map": 1499387, "md5": "0fc7f0a70396565b9eaf62b22cd53483", "stars": 14.02, "name": "In Flames - Take This Life [End Me]", "mods": "HDHRDT"}
+ ],
+ "beyond": [
+  {"map": 3101174, "md5": "a0cf9d499cd3a5bcbe38d7af39cf6bfa", "stars": 14.42, "name": "-45 - EXILE [ERROR]"},
+  {"map": 5996447, "md5": "b37acd766eb8851767ea4ff818f52193", "stars": 12.26, "name": "Nekokanimaru - Ojamajo de BANBAN! (Pop-mix) [<KusoFumen>]"},
+  {"map": 1439666, "md5": "1dbcd228856979ab8b0589b603a722af", "stars": 10.9, "name": "LeaF - Mopemope [Kawaii]"},
+  {"map": 1399651, "md5": "948725742f81f7f438bf36ccd3282417", "stars": 10.85, "name": "Black hood - fragmentation [|||]"},
+  {"map": 3160036, "md5": "5e53c8a802d0c710d15ae6c6da023a4b", "stars": 10.84, "name": "Camellia - WYSI (When You See It) [KLEE DIMENSIONS]"},
+  {"map": 3977191, "md5": "f4643a8743d81fc6dab938644d4728bc", "stars": 10.74, "name": "MAXIMUM THE HORMONE - HAWATARI NIOKU CENTI (TV Size) [CON]"},
+  {"map": 1606114, "md5": "a571e9f0dc2e26ace50a2c442a2e49de", "stars": 10.29, "name": "Luze - Ikusauta Orglry [? 2014]"}
  ]
 }
