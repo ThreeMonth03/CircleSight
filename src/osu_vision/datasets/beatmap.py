@@ -15,6 +15,9 @@ from pathlib import Path
 import numpy as np
 
 CIRCLE, SLIDER, SPINNER = 0, 1, 2
+TICK_FROM_END_MS = 10.0  # A dot this close to an end of the slide is left out.
+FORMAT = "osu file format v"
+OLD_DOTS = 7  # Up to this format their distance ignores the slider speed.
 # Downloaded archives are untrusted: refuse to unpack an absurdly large file.
 LARGEST_CHART_BYTES = 8 * 1024 * 1024
 
@@ -29,6 +32,18 @@ class HitObject:
     new_combo: bool = False
     path: np.ndarray | None = field(default=None, repr=False)
     slides: int = 1
+    dots_ms: tuple[float, ...] = ()  # When the ball passes one.
+
+    @property
+    def turns_ms(self) -> list[float]:
+        """When the ball turns back at an end."""
+        span = (self.end_ms - self.start_ms) / self.slides
+        return [self.start_ms + n * span for n in range(1, self.slides)]
+
+    @property
+    def checks_ms(self) -> list[float]:
+        """When the game looks whether the slider is held: dots and turns."""
+        return sorted([*self.dots_ms, *self.turns_ms])
 
     def _slide_at(self, time_ms: float) -> tuple[int, float]:
         """The number of the slide, and the ball's share of the path."""
@@ -153,6 +168,21 @@ def _arc(points: np.ndarray, samples: int) -> np.ndarray | None:
     return centre + radius * np.stack([np.cos(theta), np.sin(theta)], 1)
 
 
+def dots_passed(
+    start_ms: float, end_ms: float, slides: int, every_ms: float
+) -> tuple[float, ...]:
+    """As in osu!lazer: counted from the head, on the way back as well."""
+    span = (end_ms - start_ms) / slides
+    if not 0 < every_ms < span:
+        return ()
+    offsets = np.arange(every_ms, span - TICK_FROM_END_MS, every_ms)
+    passed = [
+        start_ms + slide * span + (span - offsets if slide % 2 else offsets)
+        for slide in range(slides)
+    ]
+    return tuple(np.sort(np.concatenate(passed)).tolist())
+
+
 def slider_path(curve: str, start: np.ndarray, length: float) -> np.ndarray:
     """Return points evenly spaced by arc length along the slider body."""
     kind, *raw = curve.split("|")
@@ -197,12 +227,16 @@ class _Sections:
     properties: dict[str, str] = field(default_factory=dict)
     timing: list[tuple[float, float, bool]] = field(default_factory=list)
     objects: list[list[str]] = field(default_factory=list)
+    format: int = 14
 
 
 def _read_sections(text: str) -> _Sections:
     section, found = "", _Sections()
     for line in map(str.strip, text.splitlines()):
         if not line or line.startswith("//"):
+            continue
+        if line.lstrip("\ufeff").startswith(FORMAT) and not section:
+            found.format = int(line.rsplit("v", 1)[1])
             continue
         if line.startswith("["):
             section = line
@@ -223,8 +257,13 @@ def _read_sections(text: str) -> _Sections:
 class _SliderClock:
     """Slider speed at a time; call it with times in ascending order."""
 
-    def __init__(self, timing: list[tuple[float, float, bool]], base: float):
-        self._timing, self._base, self._cursor = timing, base, 0
+    def __init__(self, found: _Sections):
+        properties = found.properties
+        self._timing, self._cursor = found.timing, 0
+        self._base = float(properties.get("SliderMultiplier", 1.4))
+        self._dots_per_beat = float(properties.get("SliderTickRate", 1))
+        self._old = found.format <= OLD_DOTS
+        timing = found.timing
         self._beat_ms = next((t[1] for t in timing if t[2]), 500.0)
         self._velocity = 1.0
 
@@ -245,6 +284,14 @@ class _SliderClock:
         speed = self._base * 100 * self._velocity
         return length / speed * self._beat_ms
 
+    @property
+    def dots_every_ms(self) -> float:
+        """At the time of the last slider that was asked for."""
+        if self._dots_per_beat <= 0:
+            return 0.0
+        velocity = self._velocity if self._old else 1.0
+        return self._beat_ms / self._dots_per_beat / velocity
+
 
 def _hit_object(parts: list[str], clock: _SliderClock) -> HitObject | None:
     x, y, start = (float(v) for v in parts[:3])
@@ -254,7 +301,10 @@ def _hit_object(parts: list[str], clock: _SliderClock) -> HitObject | None:
         slides, length = int(parts[6]), float(parts[7])
         end = start + clock.duration_ms(start, length) * slides
         path = slider_path(parts[5], np.array([x, y]), length)
-        return HitObject(SLIDER, x, y, start, end, new_combo, path, slides)
+        dots = dots_passed(start, end, slides, clock.dots_every_ms)
+        return HitObject(
+            SLIDER, x, y, start, end, new_combo, path, slides, dots
+        )
     if flags & 8:
         end = max(start, float(parts[5]))  # The game allows the reverse.
         return HitObject(SPINNER, 256, 192, start, end, True)
@@ -269,8 +319,7 @@ def parse_chart(text: str, name: str = "") -> Chart | None:
     properties = found.properties
     if properties.get("Mode", "0") != "0" or not found.objects:
         return None
-    base = float(properties.get("SliderMultiplier", 1.4))
-    clock = _SliderClock(found.timing, base)
+    clock = _SliderClock(found)
     objects = [_hit_object(parts, clock) for parts in found.objects]
     difficulty = float(properties.get("OverallDifficulty", 5))
     return Chart(

@@ -13,6 +13,7 @@ from osu_vision.evaluation.exam import (
     Table,
     mod_cases,
     pile_cases,
+    slider_cases,
     stream_cases,
     value_cases,
 )
@@ -44,6 +45,18 @@ def test_the_piles_paper_does_not_shift_stacked_notes():
         case = next(case for case in pile_cases() if case.source == kind)
         table = Table.set_up(case, Rig(Path("unused.pt")))
         assert table.game.chart.stack_leniency == 0.0
+
+
+def test_every_game_of_the_sliders_paper_has_its_own_chart():
+    rig = Rig(Path("unused.pt"))
+    charts = [
+        Table.set_up(case, rig).game.chart
+        for case in slider_cases()
+        if case.source == "maze" and case.hard and not case.mods
+    ]
+    starts = {tuple(obj.x for obj in chart.objects) for chart in charts}
+    assert len(charts) == len(starts) == 3
+    assert all(any(obj.dots_ms for obj in c.objects) for c in charts)
 
 
 def test_a_real_chart_can_get_other_values(monkeypatch):

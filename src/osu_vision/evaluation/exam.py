@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from functools import partial
+from itertools import product
 from pathlib import Path
 
 import numpy as np
@@ -265,6 +266,27 @@ def stream_cases() -> tuple[Case, ...]:
         for name, steps in STREAM_STEPS_PX.items()
         for mods in ("", "HD")
         for turn in (1, 2, 3)
+    )
+
+
+def slider_cases() -> tuple[Case, ...]:
+    """Sliders to follow for long, for which the dots count."""
+    asked = product(
+        ("maze", "extreme slider", "slider"),
+        ("", "HD", "HR", "DT"),
+        (3.0, 4.0, 5.0),
+        (True, False),
+    )
+    return tuple(
+        Case(
+            f"{kind} CS{size:g} {'fast' if hard else 'slow'} {mods}".rstrip(),
+            kind,
+            hard,
+            circle_size=size,
+            mods=mods,
+            turn=turn,
+        )
+        for turn, (kind, mods, size, hard) in enumerate(asked, 1)
     )
 
 

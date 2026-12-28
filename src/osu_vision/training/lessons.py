@@ -84,7 +84,8 @@ SLOW_FAMILIES = {
     "jump": 0.15,
     "slider": 0.4,
     "extreme slider": 0.08,
-    "mixed": 0.22,
+    "maze": 0.05,
+    "mixed": 0.17,
     "tech": 0.1,
     "stack": 0.05,
 }
