@@ -8,7 +8,7 @@ from osu_vision.learned.pilot import TAUGHT_DELAY_MS, LearnedPilot
 from osu_vision.perception.perception import Reading
 from osu_vision.perception.reading import Detection
 
-FRAME_MS, WAIT_MS = 22, 25
+FRAME_MS, WAIT_MS = 16, 25
 SPOT = 143.5, 111.5  # Where the cursor begins.
 
 

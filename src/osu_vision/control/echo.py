@@ -8,6 +8,11 @@ screen and the capture, which is exactly how early the keys must be pressed.
 
 A note that is hit flashes before it goes, and is still read meanwhile. That
 is no part of the delay.
+
+Neither is all of the wait for a slow picture. On a busy computer the pictures
+come further apart and some are old, so every note seems to go late. But the
+rings in the pictures between still tell when the next note is due, and the
+keys are as fast as ever.
 """
 
 from __future__ import annotations
@@ -22,6 +27,12 @@ LEAD_STEP_MS = 0.05  # Per picture, so that no rhythm breaks.
 # How long a note is read after it was hit. Auto hits exactly on time, and in
 # four recordings of it the notes went 4.7 to 8.1 ms later.
 FLASH_MS = 7.0
+# How much later notes seem to go for each millisecond that the pictures are
+# further apart than usual, beyond what the keys must make up for. Nine real
+# plays gave 1.30 to 1.45, against the steady clock of their songs.
+USUAL_GAP_MS, LATE_PER_MS = 16.5, 1.4
+GAPS = 100  # The latest ones that tell how far apart the pictures are.
+PAUSE_MS = 100.0  # Longer than this, nobody was looking.
 
 
 class Shown(Protocol):
@@ -57,6 +68,8 @@ class Echo:
         self._closed: deque[tuple[float, float]] = deque(
             maxlen=self.listening.most
         )
+        self._seen_ms = -np.inf  # When the latest picture was taken.
+        self._gaps_ms: deque[float] = deque(maxlen=GAPS)
 
     def pressed(self, note: Shown, at_ms: float) -> None:
         """A key went down for this note, which nothing else covers."""
@@ -65,6 +78,9 @@ class Echo:
     def look(self, now_ms: float) -> None:
         """Take in which notes the picture taken at `now_ms` still shows."""
         limits = self.listening
+        if now_ms - self._seen_ms < PAUSE_MS:
+            self._gaps_ms.append(now_ms - self._seen_ms)
+        self._seen_ms = now_ms
         waiting = []
         for case in self._open:
             since = now_ms - case.at_ms
@@ -74,11 +90,18 @@ class Echo:
                 case.gone_ms = since
             gone = case.gone_ms
             if gone is not None and since - gone > limits.gone_ms:
-                self._closed.append((case.shown_ms, gone))
+                late = self._late_ms()
+                self._closed.append((case.shown_ms - late, gone - late))
                 self._measure()
             elif since < limits.longest_ms:
                 waiting.append(case)
         self._open = waiting
+
+    def _late_ms(self) -> float:
+        """How much of the wait is only that the pictures come slowly."""
+        gaps = self._gaps_ms
+        gap = sum(gaps) / len(gaps) if gaps else 0.0
+        return LATE_PER_MS * max(0.0, gap - USUAL_GAP_MS)
 
     def _measure(self) -> None:
         """The delay that the pictures contradict least."""
