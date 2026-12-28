@@ -73,7 +73,7 @@ def test_a_delay_that_is_known_is_made_up_for(delay_ms):
 @pytest.mark.parametrize("every_ms", [400, 300])
 def test_it_finds_the_delay_from_when_notes_vanish(every_ms):
     """Also when the next note shows up at the same spot right after."""
-    lead = Lead(20, finds=True)
+    lead = Lead(17, finds=True)
     pilot, presses = play(lead, 30, 90, every_ms)
     assert pilot.lead_ms == pytest.approx(30, abs=4)
     late = errors(presses, every_ms)[-20:]

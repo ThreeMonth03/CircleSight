@@ -13,6 +13,10 @@ Neither is all of the wait for a slow picture. On a busy computer the pictures
 come further apart and some are old, so every note seems to go late. But the
 rings in the pictures between still tell when the next note is due, and the
 keys are as fast as ever.
+
+What is left is good to a few milliseconds and wanders with the map, while the
+delay of a computer hardly changes. So the lead only follows an echo that is
+far away from it: on another computer, not on a busier map.
 """
 
 from __future__ import annotations
@@ -24,9 +28,14 @@ from typing import Protocol
 import numpy as np
 
 LEAD_STEP_MS = 0.05  # Per picture, so that no rhythm breaks.
-# How long a note is read after it was hit. Auto hits exactly on time, and in
-# four recordings of it the notes went 4.7 to 8.1 ms later.
-FLASH_MS = 7.0
+# How much later than the keys need a note is gone from the pictures. The game
+# shows the middle of all hit errors after a play, and in six plays this much
+# made the echo agree with it.
+FLASH_MS = 12.0
+# The lead stays where it is unless the echo is further away than this, and
+# then goes on until they agree. In those six plays the echo was up to 14 ms
+# off for a while, and the lead stayed within 3 ms of the right one on average.
+FAR_MS, AGREED_MS = 10.0, 0.5
 # How much later notes seem to go for each millisecond that the pictures are
 # further apart than usual, beyond what the keys must make up for. Nine real
 # plays gave 1.30 to 1.45, against the steady clock of their songs.
@@ -126,6 +135,7 @@ class Lead:
     ):
         self.ms = begins_ms
         self._finds, self._shift_ms = finds, shift_ms
+        self._moves = False
         self._echo = Echo()
 
     def pressed(self, note: Shown, at_ms: float) -> None:
@@ -136,8 +146,11 @@ class Lead:
         """Take in which notes the picture taken at `now_ms` still shows."""
         self._echo.look(now_ms)
         delay_ms = self._echo.delay_ms
-        if self._finds and delay_ms is not None:
-            away = delay_ms + self._shift_ms - self.ms
+        if not self._finds or delay_ms is None:
+            return
+        away = delay_ms + self._shift_ms - self.ms
+        self._moves = abs(away) > (AGREED_MS if self._moves else FAR_MS)
+        if self._moves:
             self.ms += min(max(away, -LEAD_STEP_MS), LEAD_STEP_MS)
 
     def rehearsal(self) -> Lead:

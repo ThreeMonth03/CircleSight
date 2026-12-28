@@ -125,7 +125,7 @@ def describe(result: Measurements) -> str:
 def describe_delay(delay: Delay, given_ms: float | None = None) -> str:
     if given_ms is not None:
         return f"固定提早 {given_ms:g} 毫秒按，不會自己校準。"
-    text = f"現在提早 {delay.lead_ms + delay.shift_ms:.0f} 毫秒按"
+    text = f"現在提早 {delay.found_ms + delay.shift_ms:.0f} 毫秒按"
     if delay.shift_ms:
         direction = "提早" if delay.shift_ms > 0 else "延後"
         text += f"，其中 {abs(delay.shift_ms):g} 毫秒是你調的{direction}"
@@ -141,7 +141,7 @@ def play_and_learn(brain: Brain, delay: Delay, args) -> Delay:
         return delay
     if args.lead_ms is not None:
         return delay
-    return replace(delay, lead_ms=brain.lead_ms - delay.shift_ms)
+    return replace(delay, found_ms=brain.lead_ms - delay.shift_ms)
 
 
 def main(arguments: list[str]) -> None:
@@ -191,7 +191,7 @@ def main(arguments: list[str]) -> None:
     print("準備好了。在遊戲裡開始譜面後按 F7，再按 F7 或 Esc 停止。")
     print("譜面有 Flashlight 時，改按 Shift+F7 開始。")
     if args.lead_ms is None:
-        print("時機會在打的時候自己校準。F4 延後、F5 提早，每次 1 毫秒。")
+        print("時機差很多時會自己校準。F4 延後、F5 提早，每次 1 毫秒。")
     while True:
         print(describe_delay(delay, args.lead_ms), flush=True)
         key, shifted = wait_for(F7, F4, F5)
