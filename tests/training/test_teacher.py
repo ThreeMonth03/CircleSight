@@ -1,9 +1,11 @@
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from osu_vision.control.command import Schedule
+from osu_vision.datasets.beatmap import CIRCLE, HitObject
 from osu_vision.datasets.patterns import EASY, Difficulty, practice_chart
 from osu_vision.datasets.stacking import stacked
 from osu_vision.datasets.style import fit_chart, lab_style
@@ -52,6 +54,21 @@ def test_it_plays_nearly_perfectly(family):
     report = play(a_game(family))
     assert report["miss"] == 0
     assert report["accuracy"] > 0.99
+
+
+def test_it_does_not_stop_in_a_long_and_very_fast_stream():
+    """More notes behind it than it looks at must not hide those ahead."""
+    game = a_game("jump")
+    times = 1000 + 47.0 * np.arange(130)
+    game.chart = replace(
+        game.chart,
+        objects=[
+            HitObject(CIRCLE, 256 + 60 * math.sin(i / 4), 192, time, time)
+            for i, time in enumerate(times.tolist())
+        ],
+    )
+    game = Game(game.chart, game.style, np.random.default_rng(3), False)
+    assert play(game)["miss"] == 0
 
 
 def test_it_goes_on_from_wherever_the_hands_got_to():

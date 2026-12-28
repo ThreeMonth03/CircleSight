@@ -9,7 +9,10 @@ from osu_vision.training.lessons import (
     HARSHEST,
     HIGHEST_RATE,
     MOST_AT_ONCE,
+    SHORTEST_GAP_MS,
+    TOP_SPEED,
     draw_mods,
+    hurried,
     with_own_values,
 )
 
@@ -64,3 +67,19 @@ def test_own_values_do_not_fill_the_screen_with_a_stream():
 def test_a_chart_of_few_notes_gets_its_own_values_too():
     chart = with_own_values(a_chart(300, notes=4), np.random.default_rng(0))
     assert 0 <= chart.approach_rate <= HIGHEST_RATE
+
+
+@pytest.mark.parametrize("mods", ["", "DT"])
+def test_hurried_charts_stay_within_what_can_be_played(mods):
+    rng = np.random.default_rng(0)
+    chart = with_mods(a_chart(gap_ms=90), mods)
+    made = [hurried(chart, rng) for _ in range(300)]
+    gaps = [np.diff([o.start_ms for o in one.objects]).min() for one in made]
+    assert min(gaps) >= SHORTEST_GAP_MS - 0.1
+    assert max(one.clock_rate for one in made) <= TOP_SPEED + 1e-6
+    assert max(gaps) - min(gaps) > 5
+
+
+def test_a_chart_at_the_limit_is_not_hurried():
+    chart = a_chart(gap_ms=40)
+    assert hurried(chart, np.random.default_rng(0)) is chart

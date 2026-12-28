@@ -25,7 +25,7 @@ from osu_vision.simulation.session import CLOCK_MS, Moment
 
 HANDS = Timing(late_ms=60.0)  # A late press is better than none.
 AHEAD_MS, BEHIND_MS = 2500.0, 3000.0  # The notes that it looks at.
-MOST_NOTES = 60
+MOST_NOTES = 60  # Of those still to be played.
 OVERDUE_MS = 100.0  # From then on a note is lost.
 TOO_EARLY_MS = 400.0  # A press does nothing to a note this far away.
 LIT_SHARE = 0.5  # Of a circle outside the light that still can be read.
@@ -139,11 +139,13 @@ class Teacher(Controller):
             for note in self._coming
             if not note.done or note.due_ms > begin_ms - BEHIND_MS
         ]
+        # What is done must not count: three seconds of a fast stream hold
+        # more notes than it looks at, and it would see none ahead.
         near = [
             note
-            for note in self._coming[:MOST_NOTES]
-            if note.due_ms < begin_ms + AHEAD_MS
-        ]
+            for note in self._coming
+            if not note.done and note.due_ms < begin_ms + AHEAD_MS
+        ][:MOST_NOTES]
         if self._lit is None:
             return near
         self._lit |= {n.index for n in near if self._shines_on(n, moment)}

@@ -18,7 +18,7 @@ from osu_vision.control.command import Command, Schedule
 from osu_vision.datasets.beatmap import Chart, approach_rate_for
 from osu_vision.datasets.clips import FAMILY_SHARES
 from osu_vision.datasets.library import draw
-from osu_vision.datasets.mods import split_mods, with_mods
+from osu_vision.datasets.mods import at_speed, split_mods, with_mods
 from osu_vision.datasets.patterns import (
     EASY,
     HARD,
@@ -69,6 +69,11 @@ CALM_SPEEDS = {"": 0.7, "HT": 0.3}
 OWN_VALUES_SHARE = 0.3
 HIGHEST_RATE, HARSHEST = 11.0, 11.1
 MOST_AT_ONCE, SLOWEST_PREEMPT_MS = 18, 1800.0
+# Only one chart in a hundred has 12 stars or more with its own values. Some
+# are hurried, up to the speed that DT can be set to and to streams as fast as
+# the fastest that people play.
+HURRIED_SHARE = 0.2
+TOP_SPEED, SHORTEST_GAP_MS = 2.0, 42.0
 # Few charts of the library are slow, but people play many that are.
 SLOW_SHARE = 0.3
 SLOW_FAMILIES = {
@@ -235,6 +240,14 @@ def with_own_values(chart: Chart, rng: np.random.Generator) -> Chart:
     )
 
 
+def hurried(chart: Chart, rng: np.random.Generator) -> Chart:
+    """Faster by any amount that still can be played."""
+    gaps = np.diff([obj.start_ms for obj in chart.objects])
+    streams = float(np.percentile(gaps[gaps > 1], 10)) if gaps.any() else 0.0
+    most = min(TOP_SPEED / chart.clock_rate, streams / SHORTEST_GAP_MS)
+    return at_speed(chart, float(rng.uniform(1, most))) if most > 1 else chart
+
+
 def sample_game(part: str, rng: np.random.Generator) -> Game:
     """Any map, mods and look that the player may meet."""
     slow = rng.random() < SLOW_SHARE
@@ -248,6 +261,8 @@ def sample_game(part: str, rng: np.random.Generator) -> Game:
     if rng.random() < SPINNER_SHARE:
         chart = with_spinner(chart, rng)
     chart = with_mods(chart, mods)
+    if not calm and rng.random() < HURRIED_SHARE:
+        chart = hurried(chart, rng)
     if rng.random() < OWN_VALUES_SHARE:
         chart = with_own_values(chart, rng)
     chart = perhaps_unshifted(chart, rng)
