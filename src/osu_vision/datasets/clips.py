@@ -41,16 +41,16 @@ BREAK_SHARE = 0.06  # Moments with an empty field and only the cursor.
 SPINNER_SHARE = 0.1  # Charts that get one, on top of those that have some.
 # Crowded charts are the hard ones, so they are drawn more often.
 FAMILY_SHARES = {
-    "jump": 0.1,
+    "jump": 0.09,
     "stream": 0.14,
     "tech": 0.12,
-    "stack": 0.13,
+    "stack": 0.12,
     "pile": 0.05,
     "uneven pile": 0.03,
-    "heap": 0.1,
+    "heap": 0.09,
     "slider": 0.09,
     "extreme slider": 0.06,
-    "maze": 0.05,
+    "maze": 0.08,
     "mixed": 0.13,
 }
 MOMENTS_PER_CHART = 5
