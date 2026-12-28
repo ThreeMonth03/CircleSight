@@ -21,6 +21,7 @@ from osu_vision.evaluation.exam import (
     mod_cases,
     pile_cases,
     sit,
+    slider_cases,
     value_cases,
     world_cup_cases,
 )
@@ -36,6 +37,7 @@ PAPERS = {
     "mods": mod_cases,
     "values": value_cases,
     "piles": pile_cases,
+    "sliders": slider_cases,
 }
 
 
@@ -91,6 +93,7 @@ def _exam(args) -> dict:
         print(
             f"{result['case']:32s} {100 * result['accuracy']:5.1f}%"
             f"  miss {result['miss']:3d}/{result['notes']:<3d}"
+            f"  dots {result['checks_missed']:3d}/{result['checks']:<3d}"
             f"  error {result['error_median_ms']:+5.1f}"
             f" ± {result['error_spread_ms']:4.1f} ms"
             f"  {_health(result)}",
@@ -98,8 +101,12 @@ def _exam(args) -> dict:
         )
     mean = float(np.mean([r["accuracy"] for r in results]))
     survived = sum(r["failed_ms"] is None for r in results)
+    lost, checks = (
+        sum(r[what] for r in results) for what in ("checks_missed", "checks")
+    )
     print(
         f"{'mean':32s} {100 * mean:5.1f}%  survived {survived}/{len(results)}"
+        f"  dots and turns lost {lost}/{checks}"
     )
     settings = {**asdict(rig), **_names(args)}
     settings["paper"] = args.paper

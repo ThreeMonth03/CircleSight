@@ -15,7 +15,6 @@ BODY_FADE_MS = 40.0  # What is left of a slider after its end.
 SNAKE_SHARE = 1 / 3  # Of the approach time; then the whole slider shows.
 # Notes stay darker until they can be hit, which is 400 ms early.
 DIM, DIM_UNTIL_MS, UNDIM_MS = 195 / 255, 400.0, 100.0
-TICK_EVERY_MS = 330.0  # One beat at 180 BPM; the chart is not asked.
 POINT_GAP, POINT_LEAD_MS = 32.0, 800.0  # Osu pixels between follow points.
 
 
@@ -70,12 +69,14 @@ def snaked(slider, now: float, preempt: float) -> tuple[float, float]:
 def ticks(slider, now: float) -> list:
     """The dots of a slider that are still to be collected."""
     span = (slider.end_ms - slider.start_ms) / slider.slides
-    begun = 0.0
+    until = slider.start_ms + span
     if now > slider.start_ms and span > 0:
-        begun = slider.start_ms + (now - slider.start_ms) // span * span
-    begun = max(begun, slider.start_ms)
-    times = np.arange(TICK_EVERY_MS, span - 10, TICK_EVERY_MS) + begun
-    return [slider.position_at(time) for time in times if time > now]
+        until += (now - slider.start_ms) // span * span
+    return [
+        slider.position_at(at_ms)
+        for at_ms in slider.dots_ms
+        if now < at_ms < until
+    ]
 
 
 def follow_points(first, second, now: float, style) -> list[tuple]:

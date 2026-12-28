@@ -98,6 +98,22 @@ def test_extreme_sliders_are_very_long_or_very_fast():
     assert lasting[~fast].min() > 1000
 
 
+def test_mazes_turn_at_right_angles_and_lie_close_to_themselves():
+    chart = practice_chart("maze", np.random.default_rng(3), 120)
+    mazes = [o for o in chart.objects if o.path is not None]
+    assert len(mazes) > 10
+    lengths = []
+    for maze in mazes:
+        assert maze.path.min() >= 0
+        assert (maze.path <= (512, 384)).all()
+        steps = np.abs(np.diff(maze.path, axis=0))
+        # Every step but those around a corner goes along one axis.
+        assert ((steps > 0.01).all(axis=1)).mean() < 0.2
+        lengths.append(np.hypot(*steps.T).sum())
+        assert maze.dots_ms
+    assert np.median(lengths) > 1000
+
+
 def chart_of(*objects):
     return Chart("t", 4, 9, 8, list(objects))
 
@@ -123,7 +139,7 @@ def test_notes_far_apart_in_time_do_not_stack():
 
 
 def test_clips_join_three_frames_and_mostly_show_targets():
-    clips = list(sample_clips([], 30, np.random.default_rng(1)))
+    clips = list(sample_clips([], 150, np.random.default_rng(1)))
     assert {clip.pixels.shape for clip in clips} == {(HEIGHT, WIDTH, 9)}
     with_targets = [(c.labels.target[HEAD] == 1).any() for c in clips]
     assert np.mean(with_targets) > 0.6

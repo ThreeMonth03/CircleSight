@@ -34,12 +34,13 @@ def test_only_a_cross_sinks():
     )
 
 
-def test_only_long_sliders_have_ticks_and_they_are_collected():
-    def slider(length_ms: float) -> HitObject:
-        path = np.array([(0.0, 0.0), (200.0, 0.0)])
-        return HitObject(SLIDER, 0, 0, 0.0, length_ms, path=path)
-
-    assert effects.ticks(slider(120.0), -50.0) == []
-    waiting = effects.ticks(slider(1000.0), -50.0)
-    assert len(waiting) == 2
-    assert len(effects.ticks(slider(1000.0), 500.0)) == len(waiting) - 1
+def test_dots_wait_to_be_collected():
+    path = np.linspace((0.0, 0.0), (200.0, 0.0), 51)
+    slider = HitObject(
+        SLIDER, 0, 0, 0.0, 1200.0, path=path, slides=2, dots_ms=(250, 500, 700)
+    )
+    assert len(effects.ticks(slider, -50.0)) == 2
+    assert len(effects.ticks(slider, 300.0)) == 1
+    # Those of the way back only show once the ball turned.
+    assert effects.ticks(slider, 550.0) == []
+    assert len(effects.ticks(slider, 650.0)) == 1

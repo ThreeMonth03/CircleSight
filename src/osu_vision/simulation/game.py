@@ -24,7 +24,7 @@ from osu_vision.simulation.health import Health
 CENTRE = np.array([CENTRE_X, CENTRE_Y])
 WAITING = -1  # Not judged yet.
 TOO_EARLY_MS = 400.0  # A press before this is ignored, not a miss.
-TAIL = 150  # What a kept slider end adds, as in lazer.
+TAIL, CHECK = 150, 30  # What a kept slider end adds, and a dot or a turn.
 FOLLOW_RADII = 2.4
 TAIL_EARLY_MS = 36.0  # Letting go this long before the end is fine.
 # FL: the light gets smaller at a combo of 100 and of 200.
@@ -46,6 +46,8 @@ class _Hold:
     turns: int = 0  # Whole ones, in either direction.
     angle: float = 0.0  # Since the last whole turn, in turns.
     farthest: float = 0.0  # The largest of these angles.
+    checked: int = 0  # Dots and turns of a slider that are behind the ball.
+    checks_kept: int = 0
 
     def turn(self, step: float) -> None:
         """As in lazer: turning back does not count a second time."""
@@ -87,7 +89,11 @@ class Game:
             ((np.floor(widest - step * difficulty) - 0.5) / speed, result)
             for widest, step, result in WINDOWS
         )
-        self.health, self.combo = Health(chart), 0
+        self.health, self.combo, self.longest = Health(chart), 0, 0
+        self._checks = [
+            obj.checks_ms if obj.kind == SLIDER else []
+            for obj in chart.objects
+        ]
         for index, obj in enumerate(chart.objects):
             if obj.kind == SPINNER:
                 self.results[index] = GREAT  # Until it ends; see `_spun`.
@@ -149,8 +155,12 @@ class Game:
         self.results[index] = result
         self.play.gone_ms[index] = now
         self.play.results[index] = result
-        self.combo = self.combo + 1 if result else 0
+        self._count(bool(result))
         self.health.judged(index, result, now)
+
+    def _count(self, kept: bool) -> None:
+        self.combo = self.combo + 1 if kept else 0
+        self.longest = max(self.longest, self.combo)
 
     def _expire(self, now: float) -> None:
         objects, last_window = self.chart.objects, self._windows[-1][0]
@@ -161,7 +171,7 @@ class Game:
                     return
                 result = self._spun(self._next)
                 self.results[self._next] = result
-                self.combo = self.combo + 1 if result else 0
+                self._count(bool(result))
                 self.health.judged(self._next, result, now)
             if waiting and now <= obj.start_ms + last_window:
                 return
@@ -214,14 +224,33 @@ class Game:
             if obj.kind == SPINNER:
                 step = self._turn(spot)
                 hold.turn(step if pressed else 0.0)
-            elif pressed and self._on_ball(obj, now, spot):
+                continue
+            held = pressed and self._on_ball(obj, now, spot)
+            self._check(shown.index, now, held)
+            if held:
                 hold.kept_ms += elapsed
                 holding = True
                 if now >= obj.end_ms - TAIL_EARLY_MS and not hold.tail_kept:
                     hold.tail_kept = True
                     self.play.lost_ends[shown.index] = False
+                    self._count(True)
                     self.health.tail_kept(now)
         self.play.holding = holding
+
+    def _check(self, index: int, now: float, held: bool) -> None:
+        """Judge the dots and turns that the ball has just passed.
+
+        They wait for the head. Pressed late but on the ball, all that it
+        has passed by then still count.
+        """
+        checks, hold = self._checks[index], self.holds[index]
+        if self.results[index] == WAITING:
+            return
+        while hold.checked < len(checks) and checks[hold.checked] <= now:
+            hold.checked += 1
+            hold.checks_kept += held
+            self._count(held)
+            self.health.checked(held, now)
 
     def _spun(self, index: int) -> int:
         """What a spinner is worth after it ended."""
@@ -240,7 +269,7 @@ class Game:
     def _on_ball(self, slider: HitObject, now: float, spot) -> bool:
         reach = self.chart.radius
         reach *= FOLLOW_RADII if self.play.holding else 1.0
-        return np.hypot(*(slider.position_at(now) - spot)) < reach
+        return bool(np.hypot(*(slider.position_at(now) - spot)) < reach)
 
     def _turn(self, spot) -> float:
         angle = float(np.arctan2(*(spot - OSU_CENTRE)[::-1]))
@@ -256,11 +285,18 @@ class Game:
         kept = sum(self.holds.get(i, _Hold()).tail_kept for i in tails)
         errors = self.errors[judged]
         errors = errors[np.isfinite(errors)]
-        most = GREAT * len(results) + TAIL * len(tails)
+        asked = sum(len(self._checks[i]) for i in tails)
+        passed = sum(self.holds.get(i, _Hold()).checks_kept for i in tails)
+        worth = results.sum() + TAIL * kept + CHECK * passed
+        most = GREAT * len(results) + TAIL * len(tails) + CHECK * asked
         return {
             "notes": len(results),
-            "accuracy": float(results.sum() + TAIL * kept) / max(1, most),
+            "accuracy": float(worth) / max(1, most),
             "tails_missed": len(tails) - kept,
+            "checks": asked,
+            "checks_missed": asked - passed,
+            "combo": self.longest,
+            "highest_combo": len(results) + len(tails) + asked,
             "great": int((results == GREAT).sum()),
             "ok": int((results == OK).sum()),
             "meh": int((results == MEH).sum()),

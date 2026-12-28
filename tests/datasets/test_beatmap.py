@@ -51,3 +51,24 @@ def test_a_spinner_that_ends_before_it_begins_lasts_no_time():
     text = CHART + "256,192,5000,12,0,4999\n"
     chart = parse_chart(text)
     assert chart.objects[-1].start_ms == chart.objects[-1].end_ms == 5000
+
+
+@pytest.mark.parametrize(
+    ("version", "rate", "dots"),
+    [
+        # A beat is 500 ms, a slide too, and none is left at the very end.
+        (14, 1, []),
+        (14, 2, [1250, 1750]),
+        (14, 4, [1125, 1250, 1375, 1625, 1750, 1875]),
+        # Up to format 7, twice the slider speed meant twice the dots.
+        (7, 1, [1250, 1750]),
+    ],
+)
+def test_sliders_have_dots_like_the_game(version, rate, dots):
+    text = CHART.replace("format v14", f"format v{version}")
+    text = text.replace(
+        "[TimingPoints]", f"SliderTickRate:{rate}\n[TimingPoints]"
+    )
+    slider = parse_chart(text).objects[1]
+    assert slider.dots_ms == pytest.approx(dots)
+    assert slider.checks_ms == pytest.approx(sorted([*dots, 1500]))
