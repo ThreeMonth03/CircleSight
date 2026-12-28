@@ -72,3 +72,40 @@ def test_sliders_have_dots_like_the_game(version, rate, dots):
     slider = parse_chart(text).objects[1]
     assert slider.dots_ms == pytest.approx(dots)
     assert slider.checks_ms == pytest.approx(sorted([*dots, 1500]))
+
+
+def test_hp_is_read_from_the_chart():
+    text = CHART.replace("CircleSize:4", "CircleSize:4\nHPDrainRate:1.5")
+    assert parse_chart(text).drain_rate == 1.5
+
+
+def slider_with(timing, length=200):
+    """The slider at 1000 ms, of one slide, with four dots for each beat."""
+    text = CHART.replace("1000,-50,4,2,0,60,0,0", timing)
+    text = text.replace("[TimingPoints]", "SliderTickRate:4\n[TimingPoints]")
+    text = text.replace("L|300:100,2,200", f"L|300:100,1,{length}")
+    return [o for o in parse_chart(text).objects if o.kind == SLIDER]
+
+
+@pytest.mark.parametrize(
+    ("timing", "lasts_ms", "dots"),
+    [
+        ("1000,-100,4,2,0,60,0,0", 1000, 7),
+        # Not a number: at the usual speed, but without any dots.
+        ("1000,NaN,4,2,0,60,0,0", 1000, 0),
+        # The game holds a beat to at least 6 ms.
+        ("1000,0.01,4,2,0,60,1,0", 12, 1),
+        # One that begins a millisecond later is too late for this slider.
+        ("1001,-50,4,2,0,60,0,0", 1000, 7),
+        # Of two at one time the one without a beat counts, in any order.
+        ("1000,-50,4,2,0,60,0,0\n1000,500,4,2,0,60,1,0", 500, 3),
+    ],
+)
+def test_unusual_timing_counts_as_in_the_game(timing, lasts_ms, dots):
+    (slider,) = slider_with(timing)
+    assert slider.end_ms - slider.start_ms == pytest.approx(lasts_ms)
+    assert len(slider.dots_ms) == dots
+
+
+def test_a_slider_too_long_for_the_game_is_left_out():
+    assert slider_with("1000,-100,4,2,0,60,0,0", length=131_073) == []

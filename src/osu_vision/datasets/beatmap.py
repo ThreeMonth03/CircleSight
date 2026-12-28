@@ -15,6 +15,13 @@ from pathlib import Path
 import numpy as np
 
 CIRCLE, SLIDER, SPINNER = 0, 1, 2
+# The game holds values outside of these to the nearest one. Some maps write
+# such values on purpose.
+BEAT_MS = 6.0, 60_000.0
+SLIDER_MULTIPLIERS = 0.4, 3.6
+DOTS_PER_BEAT = 0.5, 8.0
+SLIDER_VELOCITIES = 0.1, 10.0
+FURTHEST_PX = 131_072.0  # An object with a longer slider is left out.
 TICK_FROM_END_MS = 10.0  # A dot this close to an end of the slide is left out.
 FORMAT = "osu file format v"
 OLD_DOTS = 7  # Up to this format their distance ignores the slider speed.
@@ -229,6 +236,11 @@ class _Sections:
     objects: list[list[str]] = field(default_factory=list)
     format: int = 14
 
+    @property
+    def first_beat_ms(self) -> float:
+        beat_ms = next((t[1] for t in self.timing if t[2]), 500.0)
+        return float(np.clip(beat_ms, *BEAT_MS))
+
 
 def _read_sections(text: str) -> _Sections:
     section, found = "", _Sections()
@@ -258,28 +270,29 @@ class _SliderClock:
     """Slider speed at a time; call it with times in ascending order."""
 
     def __init__(self, found: _Sections):
-        properties = found.properties
-        self._timing, self._cursor = found.timing, 0
-        self._base = float(properties.get("SliderMultiplier", 1.4))
-        self._dots_per_beat = float(properties.get("SliderTickRate", 1))
+        base = float(found.properties.get("SliderMultiplier", 1.4))
+        dots = float(found.properties.get("SliderTickRate", 1))
+        self._base = float(np.clip(base, *SLIDER_MULTIPLIERS))
+        self._dots_per_beat = float(np.clip(dots, *DOTS_PER_BEAT))
         self._old = found.format <= OLD_DOTS
-        timing = found.timing
-        self._beat_ms = next((t[1] for t in timing if t[2]), 500.0)
-        self._velocity = 1.0
+        # Of two points at one time, the one without a beat of its own counts.
+        self._timing = sorted(found.timing, key=lambda t: (t[0], not t[2]))
+        self._cursor = 0
+        self._beat_ms = found.first_beat_ms
+        self._velocity, self._has_dots = 1.0, True
 
     def duration_ms(self, start_ms: float, length: float) -> float:
         """Return how long the ball needs for `length` osu! pixels."""
         timing = self._timing
         while (
-            self._cursor < len(timing)
-            and timing[self._cursor][0] <= start_ms + 1
+            self._cursor < len(timing) and timing[self._cursor][0] <= start_ms
         ):
             _, value, uninherited = timing[self._cursor]
             if uninherited:
-                self._beat_ms, self._velocity = value, 1.0
-            else:
-                faster = float(np.clip(-100 / value, 0.1, 10)) if value else 1
-                self._velocity = faster if value < 0 else 1.0
+                self._beat_ms = float(np.clip(value, *BEAT_MS))
+            faster = -100 / value if value < 0 else 1.0
+            self._velocity = float(np.clip(faster, *SLIDER_VELOCITIES))
+            self._has_dots = not np.isnan(value)
             self._cursor += 1
         speed = self._base * 100 * self._velocity
         return length / speed * self._beat_ms
@@ -287,7 +300,7 @@ class _SliderClock:
     @property
     def dots_every_ms(self) -> float:
         """At the time of the last slider that was asked for."""
-        if self._dots_per_beat <= 0:
+        if not self._has_dots:
             return 0.0
         velocity = self._velocity if self._old else 1.0
         return self._beat_ms / self._dots_per_beat / velocity
@@ -299,6 +312,8 @@ def _hit_object(parts: list[str], clock: _SliderClock) -> HitObject | None:
     new_combo = bool(flags & 4)
     if flags & 2:
         slides, length = int(parts[6]), float(parts[7])
+        if length > FURTHEST_PX:
+            return None
         end = start + clock.duration_ms(start, length) * slides
         path = slider_path(parts[5], np.array([x, y]), length)
         dots = dots_passed(start, end, slides, clock.dots_every_ms)
@@ -329,7 +344,8 @@ def parse_chart(text: str, name: str = "") -> Chart | None:
         difficulty,
         [o for o in objects if o is not None],
         float(properties.get("StackLeniency", 0.7)),
-        next((t[1] for t in found.timing if t[2]), 500.0),
+        found.first_beat_ms,
+        drain_rate=float(properties.get("HPDrainRate", 5)),
     )
 
 
