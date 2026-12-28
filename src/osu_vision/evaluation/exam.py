@@ -75,6 +75,7 @@ class Case:
     own_values: tuple[tuple[str, float], ...] = ()
     # Of a generated chart, in place of what `hard` stands for.
     level: Level | None = None
+    turn: int = 0  # Another number draws another chart of the same kind.
 
 
 @dataclass(frozen=True)
@@ -258,11 +259,12 @@ def stream_cases() -> tuple[Case, ...]:
             level=Level(
                 (15_000 / gap, 15_000 / gap), (60, 180), steps, (90, 200)
             ),
+            turn=turn,
         )
         for gap in STREAM_GAPS_MS
         for name, steps in STREAM_STEPS_PX.items()
         for mods in ("", "HD")
-        for turn in "ABC"
+        for turn in (1, 2, 3)
     )
 
 
@@ -395,7 +397,10 @@ class Table:
         number = CASES.index(case) if case in CASES else len(CASES)
         if case.source.startswith("#"):
             number = int(case.source[1:])
-        rng = np.random.default_rng((EXAM_SEED + rig.seed, number))
+        drawn = (EXAM_SEED + rig.seed, number)
+        rng = np.random.default_rng(
+            (*drawn, case.turn) if case.turn else drawn
+        )
         chart = _chart(case, rig, rng)
         style = _style(case, chart, rng)
         chart = stacked(fit_chart(chart, style))
