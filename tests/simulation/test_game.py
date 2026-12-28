@@ -77,6 +77,32 @@ def test_sliders_must_be_held():
     assert let_go.report()["sliders_dropped"] == 1
 
 
+def test_dots_and_turns_count_only_while_the_slider_is_held():
+    """There and back in 400 ms each, with a dot in the middle of both."""
+    path = np.linspace([100, 100], [300, 100], 51).astype(np.float32)
+    slider = HitObject(
+        SLIDER, 100, 100, 1000, 1800, path=path, slides=2, dots_ms=(1200, 1600)
+    )
+    assert slider.checks_ms == [1200, 1400, 1600]
+
+    def play(let_go):
+        game = game_of(slider)
+        click(game, 1000)
+        for now in range(1001, 1802):
+            x, y = game.style.to_pixels(slider.position_at(now))
+            game.act(now, Command(x, y, now not in let_go, 0))
+        return game.report()
+
+    kept, lost = play(range(0)), play(range(1390, 1410))
+    assert kept["checks_missed"] == 0
+    assert kept["combo"] == kept["highest_combo"] == 5
+    assert kept["accuracy"] == 1
+    # The turn is lost, and only the last dot and the end count after it.
+    assert lost["checks_missed"] == 1
+    assert lost["combo"] == 2
+    assert lost["accuracy"] == pytest.approx(1 - 30 / 540)
+
+
 def spin(turns_per_minute, *, back_and_forth=False, speed=1.0):
     """What a spinner of three seconds on the clock of the player is worth."""
     spinner = HitObject(SPINNER, 256, 192, 1000, 4000, True)

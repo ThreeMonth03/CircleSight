@@ -18,6 +18,7 @@ from osu_vision.datasets.beatmap import (
     SPINNER,
     Chart,
     HitObject,
+    dots_passed,
     slider_path,
 )
 
@@ -98,9 +99,11 @@ class Writer:
         path = slider_path(curve, self.spot.round(1), length)
         x, y = map(float, self.spot.round(1))
         end_ms = self.now + beats * self.beat_ms
+        dots = dots_passed(self.now, end_ms, slides, self.beat_ms)
+        combo = self._combo()
         self.objects.append(
             HitObject(
-                SLIDER, x, y, self.now, end_ms, self._combo(), path, slides
+                SLIDER, x, y, self.now, end_ms, combo, path, slides, dots
             )
         )
         self.spot = path[-1 if slides % 2 else 0].astype(np.float64)

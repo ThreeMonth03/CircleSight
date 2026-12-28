@@ -63,7 +63,12 @@ def _flipped(chart: Chart) -> Chart:
 def at_speed(chart: Chart, speed: float) -> Chart:
     """Play faster or slower: everything in real milliseconds changes."""
     objects = [
-        replace(obj, start_ms=obj.start_ms / speed, end_ms=obj.end_ms / speed)
+        replace(
+            obj,
+            start_ms=obj.start_ms / speed,
+            end_ms=obj.end_ms / speed,
+            dots_ms=tuple(at_ms / speed for at_ms in obj.dots_ms),
+        )
         for obj in chart.objects
     ]
     return replace(
