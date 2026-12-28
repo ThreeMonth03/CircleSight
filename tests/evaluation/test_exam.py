@@ -14,6 +14,7 @@ from osu_vision.evaluation.exam import (
     mod_cases,
     pile_cases,
     slider_cases,
+    stream_cases,
     value_cases,
 )
 
@@ -67,3 +68,15 @@ def test_a_real_chart_can_get_other_values(monkeypatch):
     table = Table.set_up(case, Rig(Path("unused.pt")))
     assert table.game.chart.approach_rate == 11.0
     assert table.game.chart.circle_size == 4.0
+
+
+def test_the_streams_paper_never_asks_the_same_chart_twice():
+    rig = Rig(Path("unused.pt"))
+    drawn = [
+        Table.set_up(case, rig).game.chart.objects
+        for case in stream_cases()
+        if "42 ms" in case.name
+    ]
+    ways = {tuple((o.x, o.y) for o in objects) for objects in drawn}
+    # With and without HD the same ones, so that both can be compared.
+    assert len(ways) == len(drawn) / 2

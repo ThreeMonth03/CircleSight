@@ -39,6 +39,19 @@ class Delays:
     think_jitter_ms: float = 2.0
 
 
+# As in the real plays of 2026-12-28, where the game left little of the
+# computer to the player. With these, simulated plays of the same maps scored
+# within about a point of the real ones on four of five.
+BUSY = Delays(
+    fps=43.0,
+    jitter_ms=8.0,
+    screen_more_ms=8.5,
+    wait_ms=28.0,
+    think_ms=16.0,
+    think_jitter_ms=5.0,
+)
+
+
 @dataclass(frozen=True)
 class Moment:
     """When a picture was taken, and how soon an answer can be there."""
