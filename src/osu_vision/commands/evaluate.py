@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from osu_vision.evaluation import benchmark
 from osu_vision.evaluation.exam import (
     CASES,
     Rig,
@@ -31,6 +32,7 @@ from osu_vision.paths import DETECTOR, PLAYER, RINGS
 from osu_vision.simulation.session import BUSY, Delays
 
 PAPERS = {
+    "benchmark": benchmark.benchmark_cases,
     "practice": lambda: CASES,
     "library": library_cases,
     "world-cup": world_cup_cases,
@@ -76,6 +78,17 @@ def _health(result: dict) -> str:
     return f"health >= {100 * result['lowest_health']:.0f}%"
 
 
+def _print_groups(groups: list[dict]) -> None:
+    for group in groups:
+        print(
+            f"{group['group']:18s} {100 * group['mean_accuracy']:5.1f}%"
+            f"  full combos {group['full_combos']:2d}/{group['games']:<2d}"
+            f"  survived {group['survived']:2d}/{group['games']:<2d}"
+            f"  missed {group['missed_per_1000']:6.1f} of 1000 notes"
+            f"  dots and turns lost {group['checks_missed']}/{group['checks']}"
+        )
+
+
 def _exam(args) -> dict:
     rig = Rig(
         args.checkpoint,
@@ -112,7 +125,11 @@ def _exam(args) -> dict:
     )
     settings = {**asdict(rig), **_names(args)}
     settings["paper"] = args.paper
-    return {"rig": settings, "mean_accuracy": mean, "results": results}
+    report = {"rig": settings, "mean_accuracy": mean, "results": results}
+    if args.paper == "benchmark":
+        report["groups"] = benchmark.summary(results)
+        _print_groups(report["groups"])
+    return report
 
 
 def main(arguments: list[str]) -> None:
@@ -152,7 +169,8 @@ def main(arguments: list[str]) -> None:
         "--paper",
         choices=tuple(PAPERS),
         default="practice",
-        help="Generated charts at OD 10 and HP 10; real ones as they are; the "
+        help="Whole hard songs in groups, to compare two players; generated "
+        "charts at OD 10 and HP 10; real ones as they are; the "
         "pools of the newest osu! World Cup; or its charts from 9 to 15 "
         "stars, with every combination of mods, or at other AR and CS",
     )
