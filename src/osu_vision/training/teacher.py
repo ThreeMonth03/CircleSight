@@ -18,12 +18,15 @@ from osu_vision.control.command import Command
 from osu_vision.control.controller import Controller, Press, Timing
 from osu_vision.datasets.beatmap import SLIDER, SPINNER, HitObject
 from osu_vision.datasets.style import Style
+from osu_vision.learned.answer import APART_MS
 from osu_vision.learned.journal import Journal, Pressed
 from osu_vision.perception.tracker import Track
 from osu_vision.simulation.game import WAITING, Game
 from osu_vision.simulation.session import CLOCK_MS, Moment
 
-HANDS = Timing(late_ms=60.0)  # A late press is better than none.
+# A late press is better than none. When several are overdue, they come no
+# closer to each other than the player can carry them out.
+HANDS = Timing(late_ms=60.0, apart_ms=APART_MS)
 AHEAD_MS, BEHIND_MS = 2500.0, 3000.0  # The notes that it looks at.
 MOST_NOTES = 60  # Of those still to be played.
 OVERDUE_MS = 100.0  # From then on a note is lost.

@@ -41,6 +41,7 @@ class Timing:
     settle_ms: float = 12.0  # Rest on isolated targets before the press.
     travel_ms: float = 220.0  # Start slower moves this long before arrival.
     late_ms: float = 30.0  # Still press this late, then give the target up.
+    apart_ms: float = 0.0  # At least, between two presses.
     again_gap_ms: float = 22.0  # Between an extra press and its neighbours.
     again_ms: float = 160.0  # A note left standing is worth this long.
     ball_wait_ms: float = 160.0  # From the press to the first sight of one.
@@ -187,11 +188,16 @@ class Controller:
         if due > 0:
             return
         track = self._queue[0]
+        if self._since_press(now_ms) < self.timing.apart_ms:
+            return
         if self._within_reach(complex(track.x, track.y)):
             self._press(now_ms, track)
         elif due < -self.timing.late_ms:
             self._finish(track, now_ms)
             self.given_up.append(track)
+
+    def _since_press(self, now_ms: float) -> float:
+        return now_ms - self.presses[-1].at_ms if self.presses else inf
 
     def _press_again(self, now_ms: float) -> None:
         """Hit the note that a missed one left standing in a stream.
@@ -214,8 +220,8 @@ class Controller:
             self._finish(track, now_ms)
             self.given_up.append(track)
             return
-        before = now_ms - self.presses[-1].at_ms if self.presses else inf
-        if min(before, self._due(0, now_ms)) < timing.again_gap_ms:
+        before, after = self._since_press(now_ms), self._due(0, now_ms)
+        if min(before, after) < timing.again_gap_ms:
             return
         self._standing = None
         self._press(now_ms, track)

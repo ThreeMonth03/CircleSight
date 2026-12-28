@@ -9,7 +9,7 @@ from osu_vision.datasets.beatmap import CIRCLE, HitObject
 from osu_vision.datasets.patterns import EASY, Difficulty, practice_chart
 from osu_vision.datasets.stacking import stacked
 from osu_vision.datasets.style import fit_chart, lab_style
-from osu_vision.learned.answer import LENGTH_MS
+from osu_vision.learned.answer import APART_MS, LENGTH_MS
 from osu_vision.learned.journal import Journal
 from osu_vision.simulation.game import GREAT, Game
 from osu_vision.simulation.session import CLOCK_MS, Delays, Moment, run
@@ -23,7 +23,18 @@ def a_game(family="mixed", flashlight=False):
     return Game(stacked(fit_chart(chart, style)), style, rng, flashlight)
 
 
-def play(game, shake=None, lost=lambda _now: False):
+def a_stream(gap_ms, notes):
+    game = a_game("jump")
+    times = 1000 + gap_ms * np.arange(notes)
+    objects = [
+        HitObject(CIRCLE, 256 + 60 * math.sin(i / 4), 192, time, time)
+        for i, time in enumerate(times.tolist())
+    ]
+    chart = replace(game.chart, objects=objects)
+    return Game(chart, game.style, np.random.default_rng(3), False)
+
+
+def play(game, shake=None, lost=lambda _now: False, pressed=None):
     """The teacher plays, except for the pictures that are lost."""
     teacher, journal = Teacher(game, game.light is not None), Journal()
     rng = np.random.default_rng(4)
@@ -43,6 +54,8 @@ def play(game, shake=None, lost=lambda _now: False):
             commands = [stays] * LENGTH_MS
         plan = Schedule(begin, commands)
         journal.promise(plan)
+        if pressed is not None:
+            pressed.update(press.at_ms for press in journal.presses)
         return plan
 
     run(game, Delays(), np.random.default_rng(5), decide)
@@ -58,17 +71,16 @@ def test_it_plays_nearly_perfectly(family):
 
 def test_it_does_not_stop_in_a_long_and_very_fast_stream():
     """More notes behind it than it looks at must not hide those ahead."""
-    game = a_game("jump")
-    times = 1000 + 47.0 * np.arange(130)
-    game.chart = replace(
-        game.chart,
-        objects=[
-            HitObject(CIRCLE, 256 + 60 * math.sin(i / 4), 192, time, time)
-            for i, time in enumerate(times.tolist())
-        ],
-    )
-    game = Game(game.chart, game.style, np.random.default_rng(3), False)
-    assert play(game)["miss"] == 0
+    assert play(a_stream(47.0, notes=130))["miss"] == 0
+
+
+def test_what_is_overdue_is_pressed_no_faster_than_the_player_can():
+    """It shows only what can be done, and still gets back into the stream."""
+    game, pressed = a_stream(15.0, notes=200), set()
+    play(game, lost=lambda now: 2000 < now < 2080, pressed=pressed)
+    assert np.diff(sorted(pressed)).min() >= APART_MS
+    times = np.array([obj.start_ms for obj in game.chart.objects])
+    assert (game.results[times > 2600] == GREAT).all()
 
 
 def test_it_goes_on_from_wherever_the_hands_got_to():
