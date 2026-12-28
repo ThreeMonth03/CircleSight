@@ -29,7 +29,11 @@ class Delays:
 
     fps: float = 45.0
     jitter_ms: float = 4.0
-    screen_ms: float = 17.0  # What a captured frame shows is this old.
+    screen_ms: float = 17.0  # What a captured frame shows is this old,
+    # and older by chance, mostly little and seldom much: this is the mean.
+    # Measured from the rings in recordings: 8.5 where the game leaves little
+    # of the computer to the player, 4 where it leaves enough.
+    screen_more_ms: float = 0.0
     wait_ms: float = 22.0  # It waits up to this long for its turn.
     think_ms: float = 17.0
     think_jitter_ms: float = 2.0
@@ -74,10 +78,14 @@ def run(
     start = objects[0].start_ms - game.chart.preempt_ms - BEFORE_MS
     until = objects[-1].end_ms + AFTER_MS
     next_frame, pending, presses = start, deque(), 0
-    arrival = start + CLOCK_MS
+    arrival = captured = start + CLOCK_MS
     for now in np.arange(start, until, 1.0):
         if now >= next_frame:
-            captured = now + delays.screen_ms + CLOCK_MS
+            age = delays.screen_ms
+            if delays.screen_more_ms:
+                age += rng.exponential(delays.screen_more_ms)
+            # Time stamps never go back, however old the picture is.
+            captured = max(now + age + CLOCK_MS, captured + 1.0)
             waited = rng.uniform(0, delays.wait_ms)
             allowed = waited + delays.think_ms + 2 * delays.think_jitter_ms
             schedule = decide(Moment(now, captured, allowed))

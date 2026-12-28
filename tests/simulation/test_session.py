@@ -50,3 +50,23 @@ def test_a_picture_is_answered_for_later_than_it_was_taken():
     _, _, begins = play(delays)
     assert min(begins) >= 17 + 17 + 4
     assert max(begins) <= 17 + 22 + 17 + 4 + 1
+
+
+def test_some_pictures_are_older_than_their_time_stamps_can_tell():
+    """By 9 ms more on average, seldom by much, and never back in time."""
+    ages, stamps = [], []
+
+    def decide(moment):
+        ages.append(moment.captured_ms - CLOCK_MS - moment.now_ms)
+        stamps.append(moment.captured_ms)
+        return Schedule(math.ceil(moment.captured_ms + 50), [])
+
+    delays = Delays(screen_ms=17, screen_more_ms=9)
+    for seed in range(12):
+        stamps.clear()
+        run(a_game(), delays, np.random.default_rng(seed), decide)
+        assert (np.diff(stamps) > 0).all()
+    more = np.array(ages) - 17
+    assert more.min() >= 0
+    assert 7 < more.mean() < 11
+    assert np.median(more) < more.mean()
