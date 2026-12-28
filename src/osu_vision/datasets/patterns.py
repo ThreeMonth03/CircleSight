@@ -29,6 +29,10 @@ SPINNER_MS = 300.0, 6000.0  # From the shortest to a long one.
 # In beats, and mostly quarters: fifths and thirds are rare but do occur.
 PILE_GAPS = 0.25, 0.5, 1 / 3, 1 / 6, 0.2, 0.125
 
+# From one pair to the next. Much longer than a pair, so that only the pair
+# itself is hard.
+PAIR_REST_MS = 250.0
+
 
 @dataclass(frozen=True)
 class Level:
@@ -194,6 +198,19 @@ def uneven_pile(w: Writer) -> None:
     w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
 
 
+def pair(w: Writer) -> None:
+    """Two notes on one spot a quarter apart, and time to breathe after them.
+
+    At a high tempo both keys go down almost together.
+    """
+    for _ in range(w.rng.integers(2, 7)):
+        w.circle()
+        w.wait(0.25)
+        w.circle()
+        w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
+        w.wait(PAIR_REST_MS / w.beat_ms)
+
+
 def heap(w: Writer) -> None:
     """Very short sliders and circles on top of each other, in all directions.
 
@@ -357,6 +374,7 @@ FAMILIES: dict[str, dict[Phrase, float]] = {
     "stack": {stack: 0.7, burst: 0.2, jumps: 0.1},
     "pile": {pile: 0.8, jumps: 0.2},
     "uneven pile": {uneven_pile: 0.75, pile: 0.1, jumps: 0.15},
+    "pair": {pair: 1.0},
     "heap": {heap: 0.8, jumps: 0.2},
     "slider": {long_sliders: 0.65, kick_sliders: 0.2, buzz_slider: 0.15},
     "extreme slider": {extreme_sliders: 0.85, jumps: 0.15},

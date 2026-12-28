@@ -42,7 +42,7 @@ def test_no_song_is_both_trained_on_and_examined():
     )
     examined = {
         song(entry)
-        for part in (library.EXAM, library.WORLD_CUP)
+        for part in library.HELD_OUT
         for entry in library.entries(part)
     }
     assert trained and examined and goal

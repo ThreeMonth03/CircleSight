@@ -115,6 +115,7 @@ $repo = wsl.exe --cd ~ wslpath -w Downloads/CircleSight
 .venv/bin/python scripts/osu_lab.py evaluate exam --seed 7            # 模擬考：各類譜面與模組
 .venv/bin/python scripts/osu_lab.py evaluate exam --rules             # 換手寫規則來打
 .venv/bin/python scripts/osu_lab.py evaluate exam --rules --rhythm sound   # 再加上聲音
+.venv/bin/python scripts/osu_lab.py evaluate exam --paper benchmark   # 模擬考：決定新玩家有沒有比較好，整首打完，分組計分
 .venv/bin/python scripts/osu_lab.py evaluate exam --paper library     # 模擬考：42 張沒練過的真實譜面
 .venv/bin/python scripts/osu_lab.py evaluate exam --paper world-cup   # 模擬考：OWC 2026 的 125 張圖
 .venv/bin/python scripts/osu_lab.py evaluate exam --paper ladder      # 模擬考：開 mod 後 9～15★，每一級 16 局

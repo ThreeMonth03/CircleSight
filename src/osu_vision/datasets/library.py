@@ -30,6 +30,8 @@ WORLD_CUP = "world cup"  # The pools of one year, with the mods they ask for.
 # The same charts with other mods, evenly from 9 to 15 stars. The stars are
 # those of the game itself, mods included.
 LADDER = "ladder"
+BEYOND = "beyond"  # 10 stars or more before any mods.
+HELD_OUT = EXAM, WORLD_CUP, BEYOND  # Every song that is never trained on.
 SOURCE = "https://osu.direct/api/osu/{map}"  # Only the chart, no song.
 PAUSE_S = 0.3  # Between two downloads: this is a free public service.
 
@@ -51,6 +53,11 @@ class Entry:
 def entries(part: str) -> tuple[Entry, ...]:
     listed = json.loads(Path(__file__).with_name("library.json").read_text())
     return tuple(Entry(**entry) for entry in listed[part])
+
+
+def held_out(number: int) -> Entry:
+    """The chart with this number, if training never sees it."""
+    return next(e for p in HELD_OUT for e in entries(p) if e.map == number)
 
 
 def read(entry: Entry) -> Chart:
