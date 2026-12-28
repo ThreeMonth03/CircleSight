@@ -93,8 +93,10 @@ class Rig:
     delays: Delays = field(default_factory=Delays)
     rhythm: str = "off"  # Or "notes", or "sound".
     sound_late_ms: float = 25.0  # Unknown to the policy.
-    # How early it begins to press. It finds the delay above on its own.
-    lead_ms: float = 20.0
+    # How early it presses: about right for the delays above, as the tool is
+    # for a real computer. It does not look for them, which the tool does only
+    # when it is far off.
+    lead_ms: float = 17.0
     device: str = "cpu"
     # Every chart is judged this strictly, whatever its own values are.
     overall_difficulty: float = 10.0
@@ -444,9 +446,7 @@ def play(case: Case, rig: Rig, eyes: Eyes | None = None) -> dict:
     tracking = FLASHLIGHT if flashlight else None
     perception = Perception(eyes, rhythm, tracking)
     learned = TorchPlayer(rig.player) if rig.player else None
-    pilot, look = seat(
-        perception, Setup(flashlight, rig.lead_ms, True), learned
-    )
+    pilot, look = seat(perception, Setup(flashlight, rig.lead_ms), learned)
     table = Table.set_up(case, rig)
     game, sound = table.game, table.sound
 
@@ -463,7 +463,6 @@ def play(case: Case, rig: Rig, eyes: Eyes | None = None) -> dict:
     return {
         "case": case.name,
         **game.report(),
-        "lead_ms": pilot.lead_ms,
         "beat_trusted": perception.rhythm.trusted,
     }
 

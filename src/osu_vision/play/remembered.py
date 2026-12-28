@@ -15,7 +15,9 @@ MOST_MS = 60.0  # More is a mistake, not a delay.
 class Delay:
     """How early to press."""
 
-    lead_ms: float = TYPICAL_DELAY_MS  # As it was found in the latest play.
+    # As it was found in the latest play. Older versions called theirs
+    # `lead_ms`; it had wandered, so it is not read.
+    found_ms: float = TYPICAL_DELAY_MS
     shift_ms: float = 0.0  # As the operator wants it on top of that.
 
 
@@ -23,10 +25,10 @@ def recall_delay(path: Path) -> Delay:
     """The delay of the latest play, or a typical one."""
     try:
         known = json.loads(path.read_text())
-        delay = Delay(float(known["lead_ms"]), float(known["shift_ms"]))
+        delay = Delay(float(known["found_ms"]), float(known["shift_ms"]))
     except (OSError, ValueError, KeyError, TypeError):
         return Delay()
-    usable = max(abs(delay.lead_ms), abs(delay.shift_ms)) <= MOST_MS
+    usable = max(abs(delay.found_ms), abs(delay.shift_ms)) <= MOST_MS
     return delay if usable else Delay()
 
 

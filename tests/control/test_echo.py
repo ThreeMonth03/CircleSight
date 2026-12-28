@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from osu_vision.control.controller import Controller, Timing
-from osu_vision.control.echo import FLASH_MS, Echo
+from osu_vision.control.echo import FLASH_MS, Echo, Lead
 from osu_vision.perception.perception import Sight
 from osu_vision.perception.tracker import Track
 
@@ -84,7 +84,19 @@ def test_a_few_presses_tell_nothing():
 
 
 @pytest.mark.parametrize(
-    ("begins_ms", "shift_ms"), [(0, 0), (40, 0), (20, -5)]
+    ("begins_ms", "delay_ms", "finds_ms"),
+    [(20, 26, 20), (20, 14, 20), (20, 40, 40), (33, 18, 18)],
+)
+def test_the_lead_follows_only_an_echo_that_is_far_away(
+    begins_ms, delay_ms, finds_ms
+):
+    lead = Lead(begins_ms, finds=True)
+    watch(lead, delay_ms, presses=60)
+    assert lead.ms == pytest.approx(finds_ms, abs=3)
+
+
+@pytest.mark.parametrize(
+    ("begins_ms", "shift_ms"), [(0, 0), (40, 0), (30, -5)]
 )
 def test_the_controller_comes_to_press_on_time(begins_ms, shift_ms):
     """Whatever it begins with, and as far off as the operator wants."""
