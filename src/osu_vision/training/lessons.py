@@ -297,10 +297,14 @@ def _look(chart: Chart, rng: np.random.Generator) -> Style:
 def sample_delays(rng: np.random.Generator) -> Delays:
     """A computer with time to spare, or one that is busy with the game."""
     if rng.random() < SMOOTH_SHARE:
-        return Delays(fps=float(rng.choice(RATES)))
+        return Delays(
+            fps=float(rng.choice(RATES)),
+            screen_more_ms=float(rng.uniform(0, 5)),
+        )
     return Delays(
         fps=float(rng.uniform(*BUSY_RATES)),
         jitter_ms=float(rng.uniform(4, 14)),
+        screen_more_ms=float(rng.uniform(4, 12)),
         wait_ms=float(rng.uniform(20, 50)),
         think_ms=float(rng.uniform(17, 32)),
         think_jitter_ms=float(rng.uniform(2, 6)),

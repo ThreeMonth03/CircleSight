@@ -27,7 +27,7 @@ from osu_vision.evaluation.exam import (
 )
 from osu_vision.evaluation.recordings import score_recordings
 from osu_vision.paths import DETECTOR, PLAYER, RINGS
-from osu_vision.simulation.session import Delays
+from osu_vision.simulation.session import BUSY, Delays
 
 PAPERS = {
     "practice": lambda: CASES,
@@ -82,7 +82,7 @@ def _exam(args) -> dict:
         seed=args.seed,
         seconds=args.seconds,
         device=args.device,
-        delays=Delays(fps=args.fps),
+        delays=BUSY if args.busy else Delays(fps=args.fps),
         rhythm=args.rhythm,
         overall_difficulty=args.od,
         drain_rate=args.hp,
@@ -158,6 +158,12 @@ def main(arguments: list[str]) -> None:
         type=float,
         default=Delays.fps,
         help="Pictures per second, as a slower or faster computer has them",
+    )
+    parser.add_argument(
+        "--busy",
+        action="store_true",
+        help="Pictures as few, late and unsteady as in the real plays of a "
+        "hard map; takes the place of --fps",
     )
     parser.add_argument(
         "--rhythm",
