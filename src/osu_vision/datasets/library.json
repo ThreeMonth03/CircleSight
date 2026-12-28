@@ -1260,7 +1260,6 @@
   {"map": 2219878, "md5": "f940ee6d8671d3b10e24368f1f9bb708", "stars": 6.65, "name": "kamome sano - archive::zip [Extra (#1)]"},
   {"map": 1703567, "md5": "7c0dc4a20a012cad4673d7f77b513ddc", "stars": 5.76, "name": "yuikonnu - Yume no Mata Yume [Impossible Dream]"},
   {"map": 2415330, "md5": "550bbc0b83698c60f7d2ed5e37e1bde0", "stars": 7.08, "name": "Children of Bodom - You're Better Off Dead [Ksardas' Extreme]"},
-  {"map": 2573162, "md5": "6e8ff3c1709b27c56ad5a47d4824cb38", "stars": 7.23, "name": "Frums - XNOR XNOR XNOR [Fire]"},
   {"map": 2086068, "md5": "125f51234236f2fdcd2084f2890bc107", "stars": 6.33, "name": "Kondo Akihisa - Black Night Town (TV Size) [Vengeance]"},
   {"map": 2639105, "md5": "5a398a232e6dd13b881d0b08d05f2dcf", "stars": 6.08, "name": "Takayan - Shut up [Hate]"},
   {"map": 2318302, "md5": "3402523265ca963cb724f75447e19233", "stars": 6.29, "name": "Children Of Bodom - Tie My Rope [FCL's Extra]"},
@@ -2489,5 +2488,8 @@
   {"map": 3160036, "md5": "5e53c8a802d0c710d15ae6c6da023a4b", "stars": 10.84, "name": "Camellia - WYSI (When You See It) [KLEE DIMENSIONS]"},
   {"map": 3977191, "md5": "f4643a8743d81fc6dab938644d4728bc", "stars": 10.74, "name": "MAXIMUM THE HORMONE - HAWATARI NIOKU CENTI (TV Size) [CON]"},
   {"map": 1606114, "md5": "a571e9f0dc2e26ace50a2c442a2e49de", "stars": 10.29, "name": "Luze - Ikusauta Orglry [? 2014]"}
+ ],
+ "gimmick": [
+  {"map": 2571051, "md5": "95bb3f201cb9e36f94539d352a3c96f9", "stars": 48.03, "name": "Frums - XNOR XNOR XNOR [.-- .-. --- -. --. .-- .- -.--]"}
  ]
 }
