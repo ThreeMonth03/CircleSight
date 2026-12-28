@@ -20,6 +20,7 @@ from osu_vision.datasets.mods import SPEEDS, at_speed
 from osu_vision.datasets.patterns import (
     EASY,
     HARD,
+    OWN_LEVEL,
     practice_chart,
     with_spinner,
 )
@@ -41,8 +42,9 @@ BREAK_SHARE = 0.06  # Moments with an empty field and only the cursor.
 SPINNER_SHARE = 0.1  # Charts that get one, on top of those that have some.
 # Crowded charts are the hard ones, so they are drawn more often.
 FAMILY_SHARES = {
-    "jump": 0.09,
-    "stream": 0.14,
+    "jump": 0.07,
+    "stream": 0.12,
+    "pair": 0.07,
     "tech": 0.12,
     "stack": 0.12,
     "pile": 0.05,
@@ -51,7 +53,7 @@ FAMILY_SHARES = {
     "slider": 0.09,
     "extreme slider": 0.06,
     "maze": 0.08,
-    "mixed": 0.13,
+    "mixed": 0.10,
 }
 MOMENTS_PER_CHART = 5
 SECONDS_PER_CHART = 8.0
@@ -127,7 +129,7 @@ def sample_chart(
         family = rng.choice(
             list(FAMILY_SHARES), p=list(FAMILY_SHARES.values())
         )
-        level = HARD if hard else EASY
+        level = OWN_LEVEL.get(str(family), HARD if hard else EASY)
         chart = practice_chart(family, rng, SECONDS_PER_CHART, level)
     if rng.random() < SPINNER_SHARE:
         chart = with_spinner(chart, rng)

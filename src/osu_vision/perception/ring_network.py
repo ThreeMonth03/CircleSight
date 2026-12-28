@@ -10,10 +10,16 @@ from osu_vision.frame import HISTORY_LAGS_MS
 from osu_vision.perception.detector import load_network
 from osu_vision.perception.perception import Eyes
 from osu_vision.perception.reading import BIAS_KNOTS
-from osu_vision.perception.rings import RADII
+from osu_vision.perception.rings import (
+    FADES,
+    OTHER_FADED,
+    OTHER_RING,
+    RADII,
+)
 
-TASK = "ring_reader_v3"
-WIDTH, LINES = 32, 3  # The lines are RING, EDGE and FADED.
+TASK, OLDER_TASK = "ring_reader_v4", "ring_reader_v3"
+WIDTH, LINES = 32, OTHER_FADED + 1
+NEVER = -20.0  # Odds of a line that a network has not learned to tell.
 COARSE = 4  # Neighbouring radii that the view of the whole takes together.
 
 
@@ -61,7 +67,7 @@ class RingNetwork(nn.Module):
             nn.Flatten(),
             nn.Linear(48 * (RADII // COARSE), 256),
             nn.ReLU(inplace=True),
-            nn.Linear(256, RADII),
+            nn.Linear(256, len(FADES) * RADII),
         )
 
     def forward(self, x):
@@ -69,20 +75,42 @@ class RingNetwork(nn.Module):
         # A ring is there from every angle: its faintest part counts too.
         x = torch.cat([x.mean(2), x.amax(2), x.amin(2)], 1)
         x = self.outwards(x)
-        rings, faded = self.lines(x).split((LINES - 1, 1), 1)
-        return torch.cat([rings, faded + self.whole(x)[:, None]], 1)
+        lines = list(self.lines(x).unbind(1))
+        whole = self.whole(x).unflatten(1, (len(FADES), RADII)).unbind(1)
+        for line, faded in zip(FADES, whole, strict=True):
+            lines[line] = lines[line] + faded
+        return torch.stack(lines, 1)
 
 
 def save_rings(path, model: RingNetwork) -> None:
     torch.save({"model": model.state_dict(), "task": TASK}, path)
 
 
+def _widened(weights: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """An older network, which never tells of the lines that came later."""
+    fresh = RingNetwork().state_dict()
+    for name in (
+        "lines.weight",
+        "lines.bias",
+        "whole.6.weight",
+        "whole.6.bias",
+    ):
+        old, new = weights[name], torch.zeros_like(fresh[name])
+        new[: len(old)] = old
+        weights[name] = new
+    weights["lines.bias"][OTHER_RING:] = NEVER
+    return weights
+
+
 def load_rings(path, device) -> RingNetwork:
     checkpoint = torch.load(path, map_location=device, weights_only=True)
-    if checkpoint.get("task") != TASK:
+    weights = checkpoint["model"]
+    if checkpoint.get("task") == OLDER_TASK:
+        weights = _widened(weights)
+    elif checkpoint.get("task") != TASK:
         raise ValueError(f"{path} is not a {TASK} checkpoint")
     model = RingNetwork().to(device)
-    model.load_state_dict(checkpoint["model"])
+    model.load_state_dict(weights)
     return model.eval()
 
 

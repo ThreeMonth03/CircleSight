@@ -1,14 +1,21 @@
 import numpy as np
+import pytest
 import torch
 
 from osu_vision.datasets.labels import Labels
 from osu_vision.frame import HEIGHT, WIDTH, ring_radius
 from osu_vision.perception.reading import Detection
-from osu_vision.perception.ring_network import RingNetwork, TorchRings
+from osu_vision.perception.ring_network import (
+    LINES,
+    RingNetwork,
+    TorchRings,
+)
 from osu_vision.perception.rings import (
     ANGLES,
     EDGE,
     FADED,
+    OTHER_FADED,
+    OTHER_RING,
     RADII,
     RING,
     RingEye,
@@ -66,6 +73,26 @@ def test_only_rings_centred_here_are_wanted():
     assert weight[ring_bin(beside)] == 1
 
 
+@pytest.mark.parametrize(
+    ("hidden", "one", "other"),
+    [(False, RING, OTHER_RING), (True, FADED, OTHER_FADED)],
+)
+def test_notes_right_behind_each_other_take_turns(hidden, one, other):
+    """So that their lines never run together in one answer."""
+    tight = [Note(100, 80, a, 16, hidden) for a in (0.5, 0.53, 0.56)]
+    alone = Note(100, 80, 0.8, 16, hidden)
+    wanted, weight = answer((100, 80), [alone, *tight[::-1]], 16)
+    for note, line, wrong in (
+        (tight[0], one, other),
+        (tight[1], other, one),
+        (tight[2], one, other),
+        (alone, one, other),
+    ):
+        assert wanted[line, ring_bin(note)] > 0.8
+        assert wanted[wrong, ring_bin(note)] < wanted[line, ring_bin(note)]
+    assert weight[[one, other]].all()
+
+
 def test_lines_stand_where_a_wrong_size_puts_them():
     """The network can only learn what the picture shows."""
     note = Note(100, 80, 0.5, 16)
@@ -111,8 +138,8 @@ def test_clips_without_any_note_give_no_examples():
     parts = examples(*clips, np.random.default_rng(0))
     assert [part.shape for part in parts] == [
         (0, ANGLES, RADII, 9),
-        (0, 3, RADII),
-        (0, 3, RADII),
+        (0, LINES, RADII),
+        (0, LINES, RADII),
     ]
 
 
@@ -137,7 +164,7 @@ class Flattening(RingNetwork):
         super().__init__()
         readings = 0.62 + 0.8 * (np.asarray(truth) - 0.62)
         gaps = np.arange(RADII) - bin_at(faded_radius(readings))[:, None]
-        odds = np.full((len(truth), 3, RADII), -9.0, np.float32)
+        odds = np.full((len(truth), LINES, RADII), -9.0, np.float32)
         odds[:, FADED] = np.maximum(4 - gaps**2, -9)
         self.answers = torch.from_numpy(odds)
 

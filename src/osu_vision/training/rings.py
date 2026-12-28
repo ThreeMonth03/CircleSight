@@ -40,8 +40,12 @@ from osu_vision.perception.rings import (
     EDGE,
     FADED,
     FADED_SEEN,
+    FADES,
+    OTHER_FADED,
+    OTHER_RING,
     RADII,
     RING,
+    RINGS,
     bin_at,
     faded_approach,
     faded_radius,
@@ -78,6 +82,7 @@ from osu_vision.workers import worker_pool
 # here up to the first distance, and as another note's from the second on.
 HERE, ELSEWHERE = (0.15, 1.5), (0.28, 3.0)  # In radii, but at least pixels.
 FAINT = 0.92  # An approach from which on a ring is too faint to demand.
+TIGHT = 0.08  # Approaches nearer than this take turns in the two answers.
 LINE_WIDTH, FADED_WIDTH = 0.9, 2.0  # Of the target, in bins.
 # A ring read this many bins off still counts as found, and with HD.
 CLOSE, FADED_CLOSE = 2.0, 4.0
@@ -126,6 +131,16 @@ def _line(place: float, width: float = LINE_WIDTH) -> np.ndarray:
     return np.exp(-((_BINS - place) ** 2) / (2 * width**2))
 
 
+def _stands(
+    note: Note, assumed: float
+) -> tuple[tuple[int, int], float, float]:
+    """The two answers a note may be in, the bin of its line, its width."""
+    if note.hidden:
+        return FADES, bin_at(faded_radius(note.approach)), FADED_WIDTH
+    size = note.radius / assumed
+    return RINGS, bin_at(size * ring_radius(note.approach)), LINE_WIDTH
+
+
 def _faint_near(place, judged: np.ndarray) -> bool:
     """Whether an object here is too faint to have a label.
 
@@ -135,6 +150,15 @@ def _faint_near(place, judged: np.ndarray) -> bool:
     column, row = (int(value // STRIDE) for value in place)
     rows = slice(max(0, row - 2), row + 3)
     return bool((judged[rows, max(0, column - 2) : column + 3] == 0).any())
+
+
+def _taking_turns(notes: list[Note]) -> Iterator[tuple[int, Note]]:
+    """The notes here, and 1 for every other one of a tight group."""
+    turn, last = 0, -np.inf
+    for note in sorted(notes, key=lambda note: note.approach):
+        turn = 1 - turn if note.approach - last < TIGHT else 0
+        last = note.approach
+        yield turn, note
 
 
 def answer(
@@ -150,27 +174,28 @@ def answer(
     weight[EDGE] = 0
     if faint:  # Then nothing is known about the approaches of faint notes.
         first, last = (bin_at(faded_radius(a)) for a in FADED_SEEN)
-        weight[FADED, (first > _BINS) | (last < _BINS)] = 0
+        beyond = (first > _BINS) | (last < _BINS)
+        weight[np.ix_(FADES, beyond)] = 0
+    here = []
     for note in notes:
         away = np.hypot(note.x - place[0], note.y - place[1])
-        here, elsewhere = (
+        near, elsewhere = (
             max(share * note.radius, pixels)
             for share, pixels in (HERE, ELSEWHERE)
         )
         if away > elsewhere:
             continue
-        size = note.radius / assumed
-        kind, spot, width = (
-            (FADED, bin_at(faded_radius(note.approach)), FADED_WIDTH)
-            if note.hidden
-            else (RING, bin_at(size * ring_radius(note.approach)), LINE_WIDTH)
-        )
-        if away > here or note.approach > FAINT:
-            weight[kind, np.abs(_BINS - spot) < 3 * width] = 0
+        if away > near or note.approach > FAINT:
+            kinds, spot, width = _stands(note, assumed)
+            weight[np.ix_(kinds, np.abs(_BINS - spot) < 3 * width)] = 0
         else:
-            wanted[kind] = np.maximum(wanted[kind], _line(spot, width))
-            wanted[EDGE] = _line(bin_at(size))
-            weight[EDGE] = 1
+            here.append(note)
+    for turn, note in _taking_turns(here):
+        kinds, spot, width = _stands(note, assumed)
+        line = wanted[kinds[turn]]
+        np.maximum(line, _line(spot, width), out=line)
+        wanted[EDGE] = _line(bin_at(note.radius / assumed))
+        weight[EDGE] = 1
     weight[wanted > 0.05] = 1
     return wanted, weight
 
@@ -241,10 +266,12 @@ def calibrate_faded(
     read, rows = TorchRings(model, device), []
     for start in range(0, len(truth), 256):
         part = slice(start, start + 256)
-        answers = read(pictures[part])[:, FADED]
-        for odds, wanted in zip(answers, truth[part], strict=True):
+        answers = read(pictures[part])[:, FADES]
+        for both, wanted in zip(answers, truth[part], strict=True):
             errors = [
-                faded_approach(ring) - wanted for ring, _ in listed(odds)
+                faded_approach(ring) - wanted
+                for odds in both
+                for ring, _ in listed(odds)
             ]
             nearest = min(errors, key=abs, default=np.inf)
             if abs(nearest) < SAME_NOTE:
@@ -325,7 +352,12 @@ class Trainer(PictureLearner):
     def examine(self, arrays: Arrays) -> dict:
         """The loss, and shares of all notes, on clips never trained on."""
         losses = []
-        kinds = {"ring": (RING, CLOSE), "faded": (FADED, FADED_CLOSE)}
+        kinds = {
+            "ring": (RING, CLOSE),
+            "other_ring": (OTHER_RING, CLOSE),
+            "faded": (FADED, FADED_CLOSE),
+            "other_faded": (OTHER_FADED, FADED_CLOSE),
+        }
         counts = {name: np.zeros(3) for name in kinds}
         for answer in self.answers(arrays, 512):
             losses.append(ring_loss(*answer).item())
