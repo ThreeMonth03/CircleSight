@@ -45,7 +45,9 @@ def test_charts_are_playable_and_repeatable(family):
         vars(o)["start_ms"] for o in second.objects
     ]
     for before, after in zip(first.objects, first.objects[1:], strict=False):
-        assert after.start_ms >= before.end_ms - 1e-6
+        # Only one family has notes while a slider is still running.
+        earliest = before.start_ms if family == "overlap" else before.end_ms
+        assert after.start_ms >= earliest - 1e-6
         assert 0 <= after.x <= 512 and 0 <= after.y <= 384
 
 
@@ -92,6 +94,21 @@ def test_a_heap_is_made_of_short_sliders_that_lie_on_each_other():
     assert np.median([o.end_ms - o.start_ms for o in sliders]) < 120
     _, steps = gaps("heap")
     assert 8 < np.median(steps) < 60
+
+
+def test_overlapping_sliders_run_together_and_stay_on_the_field():
+    chart = practice_chart("overlap", np.random.default_rng(3), 120)
+    sliders = [o for o in chart.objects if o.kind == SLIDER]
+    others = [
+        sum(s.start_ms <= o.start_ms < s.end_ms for s in sliders if s is not o)
+        for o in chart.objects
+    ]
+    assert np.mean(np.array(others) > 0) > 0.4
+    assert max(others) >= 5
+    starts = [o.start_ms for o in chart.objects]
+    assert starts == sorted(starts)
+    paths = np.concatenate([o.path for o in sliders])
+    assert (paths > -40).all() and (paths < (552, 424)).all()
 
 
 def test_some_practised_charts_do_not_shift_their_stacks():

@@ -35,6 +35,15 @@ DOUBLED_CHANCE, ON_ONE_SPOT = (0.05, 0.5), 0.4
 # In beats, and mostly quarters: fifths and thirds are rare but do occur.
 PILE_GAPS = 0.25, 0.5, 1 / 3, 1 / 6, 0.2, 0.125
 
+# Sliders that begin while others run: how many at once, and in beats how long
+# after one another they begin and how long they last. Many end together.
+AT_ONCE, BEGIN_APART, LAST_BEATS = (2, 9), (0.25, 0.5, 1.0), (1.0, 8.0)
+END_TOGETHER = 0.4
+# From one head to the next: no farther than a fast hand gets in that time.
+CROWDED_PX, REACHED_PX_MS = (30.0, 280.0), 1.6
+# Dots of several sliders come on the same beat, and only one can be had.
+WITHOUT_DOTS = 0.7
+
 # From one pair to the next. Much longer than a pair, so that only the pair
 # itself is hard.
 PAIR_REST_MS = 250.0
@@ -92,6 +101,19 @@ class Writer:
             self.heading += self.rng.uniform(0.4, 1.2)
         self.spot = np.clip(goal, MARGIN, FIELD - MARGIN)
 
+    def room(self, length: float) -> tuple[np.ndarray, float]:
+        """A way on which a slider of this length stays on the field.
+
+        Where there is none, the slider gets as short as it has to be.
+        """
+        while True:
+            heading = self.rng.uniform(0, 2 * np.pi)
+            step = np.array([np.cos(heading), np.sin(heading)])
+            end = self.spot + length * step
+            if (end >= 0).all() and (end <= FIELD).all():
+                return step, length
+            length *= 0.95
+
     def circle(self) -> None:
         x, y = map(float, self.spot)
         self.objects.append(
@@ -101,17 +123,29 @@ class Writer:
     def slider(self, beats: float, length: float, slides=1, bend=0.0) -> None:
         """Add a slider whose whole duration is `beats`, and stay on it."""
         step = np.array([np.cos(self.heading), np.sin(self.heading)])
-        side = np.array([-step[1], step[0]])
         # Turn towards the centre when the body would leave the field.
         if ((self.spot + step * length - FIELD / 2) * step).sum() > 200:
-            step, side = -step, -side
+            step = -step
+        self.bent(step, beats, length, slides, bend)
+
+    def bent(
+        self,
+        step: np.ndarray,
+        beats: float,
+        length: float,
+        slides: int,
+        bend: float,
+        dot_ms: float | None = None,
+    ) -> None:
+        """Add a slider that goes this way, with a dot on every beat."""
+        side = np.array([-step[1], step[0]])
         middle = self.spot + step * length / 2 + side * bend * length
         end = self.spot + step * length
         curve = "B" + "".join(
             f"|{p[0]:.1f}:{p[1]:.1f}" for p in np.clip([middle, end], 0, FIELD)
         )
         path = slider_path(curve, self.spot.round(1), length)
-        self.along(path, beats * self.beat_ms, slides, self.beat_ms)
+        self.along(path, beats * self.beat_ms, slides, dot_ms or self.beat_ms)
 
     def along(
         self, path: np.ndarray, lasts_ms: float, slides: int, dot_ms: float
@@ -292,6 +326,41 @@ def extreme_sliders(w: Writer) -> None:
     w.wait(w.rng.choice([0.5, 1.0]))
 
 
+def overlapping_sliders(w: Writer) -> None:
+    """Sliders that begin while others still run, and circles among them.
+
+    One key serves all, so the cursor goes from the end of one to the next.
+    Hardly any chart has them, but those that do have up to dozens at once.
+    """
+    first_ms, apart = w.now, float(w.rng.choice(BEGIN_APART))
+    count = int(w.rng.integers(*AT_ONCE))
+    together = w.rng.random() < END_TOGETHER
+    longest = max(w.rng.uniform(*LAST_BEATS), apart * count)
+    dot_ms = np.inf if w.rng.random() < WITHOUT_DOTS else w.beat_ms
+    farthest = min(CROWDED_PX[1], REACHED_PX_MS * apart * w.beat_ms)
+    last_ms = first_ms
+    for number in range(count):
+        head = w.spot
+        w.now = first_ms + number * apart * w.beat_ms
+        if number and w.rng.random() < 0.15:
+            w.circle()
+        else:
+            beats = longest - number * apart
+            if not together:
+                beats = w.rng.uniform(min(apart, LAST_BEATS[0]), longest)
+            slides = int(w.rng.choice([1, 1, 1, 2]))
+            speed = w.rng.uniform(*w.level.slider_px_beat)
+            length = float(np.clip(speed * beats / slides, 20, 420))
+            step, length = w.room(length)
+            bend = w.rng.uniform(-0.2, 0.2)
+            w.bent(step, beats, length, slides, bend, dot_ms)
+        last_ms, w.spot = max(last_ms, w.now), head
+        distance = w.rng.uniform(CROWDED_PX[0], max(CROWDED_PX[0], farthest))
+        w.move(distance, w.rng.uniform(0, 2 * np.pi))
+    w.now = last_ms
+    w.wait(w.rng.choice([0.5, 1.0]))
+
+
 def _wandering(w: Writer, length: float, apart: float) -> np.ndarray:
     """Corners of a way that turns at right angles and may cross itself."""
     low, high = np.full(2, MARGIN), FIELD - MARGIN
@@ -392,6 +461,7 @@ FAMILIES: dict[str, dict[Phrase, float]] = {
     "slider": {long_sliders: 0.65, kick_sliders: 0.2, buzz_slider: 0.15},
     "extreme slider": {extreme_sliders: 0.85, jumps: 0.15},
     "maze": {maze_slider: 0.6, jumps: 0.4},
+    "overlap": {overlapping_sliders: 0.8, jumps: 0.2},
     "mixed": {
         jumps: 0.22,
         stream: 0.12,
