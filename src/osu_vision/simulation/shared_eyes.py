@@ -28,7 +28,9 @@ from osu_vision.perception.rings import ANGLES, RADII
 SPAWN = get_context("spawn")
 MOST_AT_ONCE = 48  # Games per batch.
 MOST_SPOTS = 32  # Unrolled pictures per question; the rest is asked after.
-PATIENCE_S = 120.0  # Without an answer for this long, something is broken.
+# Without an answer for so many waits of a second, something is broken. They
+# are counted, because time also goes by while the exam itself is paused.
+PATIENCE, WAIT_S = 120, 1.0
 IDLE_S = 0.02
 DEPTH = 3 * len(HISTORY_LAGS_MS)
 # What a game asks: find the notes, or read their rings.
@@ -80,9 +82,11 @@ class _Asking:
 
     def _ask(self, what: bytes) -> None:
         self._card.send_bytes(what)
-        if not self._card.poll(PATIENCE_S):
-            raise TimeoutError("The shared graphics card gave no answer")
-        self._card.recv_bytes()
+        for _ in range(PATIENCE):
+            if self._card.poll(WAIT_S):
+                self._card.recv_bytes()
+                return
+        raise TimeoutError("The shared graphics card gave no answer")
 
 
 class _Finder(_Asking):
