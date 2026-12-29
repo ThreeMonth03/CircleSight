@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from itertools import zip_longest
 
 import numpy as np
 
@@ -25,6 +26,10 @@ from osu_vision.datasets.beatmap import (
 FIELD = np.array([512.0, 384.0])
 MARGIN = 24.0
 SPINNER_MS = 300.0, 6000.0  # From the shortest to a long one.
+# From one note of a double tap to the other, in time and in note radii. Most
+# maps put both on one spot, but one in ten of theirs are over 2 radii apart.
+DOUBLED_MS, DOUBLED_APART = (10.0, 35.0), 3.0
+DOUBLED_CHANCE, ON_ONE_SPOT = (0.05, 0.5), 0.4
 
 # In beats, and mostly quarters: fifths and thirds are rare but do occur.
 PILE_GAPS = 0.25, 0.5, 1 / 3, 1 / 6, 0.2, 0.125
@@ -448,3 +453,27 @@ def with_spinner(chart: Chart, rng: np.random.Generator) -> Chart:
     ]
     order = sorted([*others, spinner], key=lambda obj: obj.start_ms)
     return replace(chart, objects=order)
+
+
+def with_doubles(chart: Chart, rng: np.random.Generator) -> Chart:
+    """Let another circle follow some of them, too soon for the same finger.
+
+    The notes around stay, so double taps come up in the middle of anything.
+    """
+    gap_ms, chance = rng.uniform(*DOUBLED_MS), rng.uniform(*DOUBLED_CHANCE)
+    farthest = 0.0 if rng.random() < ON_ONE_SPOT else DOUBLED_APART
+    objects = []
+    for obj, after in zip_longest(chart.objects, chart.objects[1:]):
+        objects.append(obj)
+        room_ms = after.start_ms - obj.start_ms if after else np.inf
+        if obj.kind != CIRCLE or room_ms < 2 * gap_ms or rng.random() > chance:
+            continue
+        apart, way = (
+            rng.uniform(0, farthest) * chart.radius,
+            rng.uniform(0, 6.3),
+        )
+        x = float(np.clip(obj.x + apart * np.cos(way), 0, FIELD[0]))
+        y = float(np.clip(obj.y + apart * np.sin(way), 0, FIELD[1]))
+        when = obj.start_ms + gap_ms
+        objects.append(HitObject(CIRCLE, x, y, when, when))
+    return replace(chart, objects=objects)

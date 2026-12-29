@@ -1,4 +1,5 @@
 from dataclasses import replace
+from itertools import pairwise
 
 import numpy as np
 import pytest
@@ -15,6 +16,7 @@ from osu_vision.datasets.patterns import (
     FAMILIES,
     HARD,
     practice_chart,
+    with_doubles,
     with_spinner,
 )
 from osu_vision.datasets.stacking import (
@@ -174,3 +176,22 @@ def test_a_spinner_takes_the_place_of_the_notes_there():
             obj.end_ms < spinner.start_ms or obj.start_ms > spinner.end_ms
             for obj in others
         )
+
+
+def test_double_taps_come_up_among_the_notes_that_were_there():
+    rng, apart = np.random.default_rng(3), []
+    for _ in range(40):
+        before = practice_chart("mixed", rng, 8)
+        chart = with_doubles(before, rng)
+        kept = {id(obj) for obj in before.objects}
+        assert kept <= {id(obj) for obj in chart.objects}
+        times = [obj.start_ms for obj in chart.objects]
+        assert times == sorted(times)
+        for first, second in pairwise(chart.objects):
+            if id(second) not in kept:
+                assert 10 <= second.start_ms - first.start_ms <= 35
+                far = np.hypot(second.x - first.x, second.y - first.y)
+                apart.append(far / chart.radius)
+    assert len(apart) > 100
+    assert max(apart) <= 3.001
+    assert np.mean(np.array(apart) > 1) > 0.2

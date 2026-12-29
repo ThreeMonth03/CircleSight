@@ -27,6 +27,7 @@ from osu_vision.datasets.patterns import (
     Difficulty,
     Level,
     practice_chart,
+    with_doubles,
     with_spinner,
 )
 from osu_vision.datasets.stacking import perhaps_unshifted, stacked
@@ -61,6 +62,9 @@ RATES = 30, 45, 45, 45, 60, 80, 120  # Pictures per second.
 SMOOTH_SHARE = 0.4
 BUSY_RATES = 25.0, 40.0
 SPINNER_SHARE = 0.12  # Of the games; few charts have one.
+# Few maps have double taps, but where they do each one breaks the combo. A
+# player that met them only by themselves pressed once for two in a real map.
+DOUBLED_SHARE = 0.15
 # Each kind of mod is drawn by itself, so that every combination comes up.
 HIDDEN_CHANCE, FLASHLIGHT_CHANCE = 0.5, 0.12
 SIZES = {"": 0.45, "HR": 0.35, "EZ": 0.2}
@@ -291,6 +295,8 @@ def sample_game(part: str, rng: np.random.Generator) -> Game:
         chart = hurried(chart, rng)
     if rng.random() < OWN_VALUES_SHARE:
         chart = with_own_values(chart, rng)
+    if not calm and rng.random() < DOUBLED_SHARE:
+        chart = with_doubles(chart, rng)
     chart = perhaps_unshifted(chart, rng)
     style = _look(chart, rng)
     names = split_mods(mods)

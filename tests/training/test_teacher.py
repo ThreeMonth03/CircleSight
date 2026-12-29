@@ -11,6 +11,7 @@ from osu_vision.datasets.patterns import (
     OWN_LEVEL,
     Difficulty,
     practice_chart,
+    with_doubles,
 )
 from osu_vision.datasets.stacking import stacked
 from osu_vision.datasets.style import fit_chart, lab_style
@@ -75,6 +76,16 @@ def test_it_plays_nearly_perfectly(family):
     report = play(a_game(family))
     assert report["miss"] == 0
     assert report["accuracy"] > 0.99
+
+
+@pytest.mark.parametrize("family", ["jump", "stream", "tech"])
+def test_it_hits_both_notes_of_every_double_tap(family):
+    rng = np.random.default_rng(3)
+    for _ in range(3):
+        chart = practice_chart(family, rng, 8, EASY, Difficulty(9, 4))
+        style = lab_style(rng, chart)
+        chart = stacked(fit_chart(with_doubles(chart, rng), style))
+        assert play(Game(chart, style, rng, False))["miss"] == 0
 
 
 def test_it_does_not_stop_in_a_long_and_very_fast_stream():
