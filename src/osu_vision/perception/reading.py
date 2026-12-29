@@ -34,6 +34,9 @@ GUESSED_PX = WAY_PX[2]  # Guesses are good up to here.
 MOST_ASIDE = -10.0, 10.0  # In cells; notes of a stack move aside.
 # Approach values at which a finished network knows its typical error.
 BIAS_KNOTS = np.linspace(0.05, 0.95, 10)
+# A ball is told below the usual threshold: among many dots it scores less, and
+# whoever follows it knows about where it must be.
+LEAST_BALL = 0.25
 
 
 class Network(Protocol):
@@ -134,9 +137,9 @@ def decode(
             return reading
         return unbiased(reading, approach_bias[int(cell[HIDDEN] > 0)])
 
-    def build(channel):
+    def build(channel, least):
         found = []
-        for row, column, score in _peaks(output[channel], threshold):
+        for row, column, score in _peaks(output[channel], least):
             cell = output[:, row, column]
             slides = channel == BALL or cell[IS_SLIDER] > 0
             dx, dy = np.clip(cell[OFFSET_X : OFFSET_X + 2], *MOST_ASIDE)
@@ -164,4 +167,5 @@ def decode(
         complex(column + 0.5, row + 0.5) * stride for row, column, _ in peaks
     ]
     spinning = bool(_peaks(output[SPIN], 0.5))
-    return build(HEAD), build(BALL), spinning, dots
+    balls = build(BALL, min(threshold, LEAST_BALL))
+    return build(HEAD, threshold), balls, spinning, dots
