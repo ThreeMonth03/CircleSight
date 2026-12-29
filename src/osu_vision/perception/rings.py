@@ -9,8 +9,10 @@ rings: there it lists the notes by how far each has faded in and out.
 
 from __future__ import annotations
 
+import math
 from collections import deque
-from dataclasses import replace
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 import cv2
@@ -23,11 +25,15 @@ ANGLES, RADII = 64, 83
 # In note radii: well inside a note, and just outside a ring that appears.
 NEAREST, FARTHEST = 0.2, 4.3
 # The answers: approach rings, the edge of the note itself, and with HD the
-# rings that the notes would have.
-RING, EDGE, FADED = 0, 1, 2
+# rings that the notes would have. There are two answers for each, and notes
+# that are due right after each other are told in different ones: in one answer
+# their lines would run together.
+RING, EDGE, FADED, OTHER_RING, OTHER_FADED = range(5)
+RINGS, FADES = (RING, OTHER_RING), (FADED, OTHER_FADED)
 ENOUGH = 0.4  # The probability from which on a line counts.
-# Two readings are of one ring when both the places and the values are close.
-SAME_PLACE_PX, SAME_APPROACH = 4.0, 0.03
+# Readings from two places are of one ring when both the places and the values
+# are close. From one place only a ring that got into both answers is.
+SAME_PLACE_PX, SAME_APPROACH, SAME_LINE = 4.0, 0.03, 0.008
 # Approaches at which notes with HD can be seen well enough to be labelled.
 FADED_SEEN = 0.4, 0.87
 RING_DOUBTS, FADED_DOUBTS = (0.006, 0.036), (0.02, 0.05)  # Sure, unsure.
@@ -126,7 +132,7 @@ def listed(odds: np.ndarray) -> list[tuple[float, float]]:
 
 
 def _together(a: Detection, b: Detection) -> bool:
-    return np.hypot(a.x - b.x, a.y - b.y) < SAME_PLACE_PX
+    return math.hypot(a.x - b.x, a.y - b.y) < SAME_PLACE_PX
 
 
 def _edge(odds: np.ndarray) -> float | None:
@@ -190,16 +196,16 @@ class RingEye:
                 heads, edges, lights(pictures).tolist(), strict=True
             )
         ]
-        notes = [
-            (chance, approach, head)
-            for head, answer in zip(asked, answers, strict=True)
-            for approach, chance in (
-                _faded(answer[FADED], self._read.faded_bias)
+        told = [
+            _told(
+                head,
+                _faded(answer, self._read.faded_bias)
                 if head.hidden
-                else _ringed(answer[RING], size)
+                else _ringed(answer, size),
             )
+            for head, answer in zip(asked, answers, strict=True)
         ]
-        found = _once_each(notes, asked)
+        found = [_note(line, asked) for line in _once_each(told)]
         unread = [
             head
             for head in asked
@@ -208,44 +214,88 @@ class RingEye:
         return unread + found
 
 
-def _ringed(odds: np.ndarray, size: float):
+def _ringed(answer: np.ndarray, size: float) -> Iterator[tuple[float, float]]:
     """The approach rings at one place, as (approach, probability)."""
-    for ring, chance in listed(odds):
-        yield ring_approach(ring / size), chance
+    for line in RINGS:
+        for ring, chance in listed(answer[line]):
+            yield ring_approach(ring / size), chance
 
 
-def _faded(odds: np.ndarray, bias: np.ndarray):
+def _faded(
+    answer: np.ndarray, bias: np.ndarray
+) -> Iterator[tuple[float, float]]:
     """The notes with HD at one place, as (approach, probability)."""
-    for ring, chance in listed(odds):
-        approach = faded_approach(ring)
-        # Fainter notes had no label, so their readings stop at the limits.
-        if FADED_SEEN[0] + 0.02 < approach < FADED_SEEN[1]:
-            yield unbiased(approach, bias), chance
+    for line in FADES:
+        for ring, chance in listed(answer[line]):
+            approach = faded_approach(ring)
+            # Fainter notes had no label, so readings stop at the limits.
+            if FADED_SEEN[0] + 0.02 < approach < FADED_SEEN[1]:
+                yield unbiased(approach, bias), chance
 
 
-def _once_each(notes, asked: list[Detection]) -> list[Detection]:
-    """The (chance, approach, head) without repetitions, surest first."""
-    found: list[Detection] = []
-    for chance, approach, head in sorted(notes, key=lambda note: -note[0]):
-        known = any(
-            abs(other.approach - approach) < SAME_APPROACH
-            and _together(other, head)
-            for other in found
-        )
-        if known:
-            continue
-        # The detector told sliders from circles: ask its closest reading.
-        alike = min(
-            (
-                other
-                for other in asked
-                if other.hidden == head.hidden and _together(other, head)
-            ),
-            key=lambda other: abs(other.approach - approach),
-        )
-        sure, unsure = FADED_DOUBTS if head.hidden else RING_DOUBTS
-        doubt = sure + (unsure - sure) * (1 - chance)
-        found.append(
-            replace(alike, x=head.x, y=head.y, approach=approach, doubt=doubt)
-        )
+@dataclass(frozen=True)
+class _Line:
+    """One note as it was read at the place of a head."""
+
+    chance: float
+    approach: float
+    head: Detection
+
+
+def _told(
+    head: Detection, lines: Iterable[tuple[float, float]]
+) -> list[_Line]:
+    """The notes at one place, each once."""
+    found: list[_Line] = []
+    for approach, chance in sorted(lines, key=lambda line: -line[1]):
+        if all(abs(one.approach - approach) > SAME_LINE for one in found):
+            found.append(_Line(chance, approach, head))
     return found
+
+
+def _once_each(told: list[list[_Line]]) -> list[_Line]:
+    """All notes without repetitions, each from where it was read best.
+
+    Heads on one spot tell of the same notes, but one place never tells of a
+    note twice. So every line of the next place pairs up with at most one of
+    those that are known, the closest first.
+    """
+    found: list[_Line] = []
+    for lines in sorted(told, key=lambda lines: -sum(x.chance for x in lines)):
+        pairs = sorted(
+            (abs(line.approach - known.approach), new, old)
+            for new, line in enumerate(lines)
+            for old, known in enumerate(found)
+            if abs(line.approach - known.approach) < SAME_APPROACH
+            and _together(line.head, known.head)
+        )
+        left, taken = dict(enumerate(lines)), set[int]()
+        for _, new, old in pairs:
+            if new in left and old not in taken:
+                taken.add(old)
+                line = left.pop(new)
+                found[old] = max(found[old], line, key=lambda x: x.chance)
+        found.extend(left.values())
+    return found
+
+
+def _note(line: _Line, asked: list[Detection]) -> Detection:
+    """The line as a note of its own."""
+    head = line.head
+    # The detector told sliders from circles: ask its closest reading.
+    alike = min(
+        (
+            other
+            for other in asked
+            if other.hidden == head.hidden and _together(other, head)
+        ),
+        key=lambda other: abs(other.approach - line.approach),
+    )
+    sure, unsure = FADED_DOUBTS if head.hidden else RING_DOUBTS
+    return replace(
+        alike,
+        x=head.x,
+        y=head.y,
+        approach=line.approach,
+        doubt=sure + (unsure - sure) * (1 - line.chance),
+    )

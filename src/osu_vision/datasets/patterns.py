@@ -47,6 +47,10 @@ class Level:
 EASY = Level((90, 150), (60, 180), (12, 30), (90, 200))
 HARD = Level((160, 290), (140, 330), (10, 65), (140, 380))
 
+# Two keys almost together, down to 10 ms apart. The spots may differ a little.
+PAIRS = Level((250, 1500), (60, 250), (-25, 25), (90, 200))
+OWN_LEVEL = {"pair": PAIRS}  # Families that need another one than the rest.
+
 
 class Writer:
     """Append objects while walking over the playfield in time."""
@@ -199,13 +203,16 @@ def uneven_pile(w: Writer) -> None:
 
 
 def pair(w: Writer) -> None:
-    """Two notes on one spot a quarter apart, and time to breathe after them.
+    """Two notes a quarter apart, on one spot or nearly, and then a rest.
 
     At a high tempo both keys go down almost together.
     """
     for _ in range(w.rng.integers(2, 7)):
         w.circle()
         w.wait(0.25)
+        if any(w.level.stream_px):
+            apart = max(0.0, w.rng.uniform(*w.level.stream_px))
+            w.move(apart, w.rng.uniform(0, 6.3))
         w.circle()
         w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
         w.wait(PAIR_REST_MS / w.beat_ms)

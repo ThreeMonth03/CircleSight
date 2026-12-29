@@ -38,10 +38,10 @@ from osu_vision.perception.ring_network import (
 from osu_vision.perception.rings import (
     ANGLES,
     EDGE,
-    FADED,
     FADED_SEEN,
+    FADES,
     RADII,
-    RING,
+    RINGS,
     bin_at,
     faded_approach,
     faded_radius,
@@ -79,6 +79,9 @@ from osu_vision.workers import worker_pool
 HERE, ELSEWHERE = (0.15, 1.5), (0.28, 3.0)  # In radii, but at least pixels.
 FAINT = 0.92  # An approach from which on a ring is too faint to demand.
 LINE_WIDTH, FADED_WIDTH = 0.9, 2.0  # Of the target, in bins.
+# Lines closer than this many widths touch, and take turns in two answers.
+TOUCHING = 6.0
+EMPTY = float(np.exp(-((TOUCHING / 2) ** 2) / 2))  # Of a line, where it ends.
 # A ring read this many bins off still counts as found, and with HD.
 CLOSE, FADED_CLOSE = 2.0, 4.0
 SAME_NOTE = 0.12  # Readings further off are of another note.
@@ -126,6 +129,16 @@ def _line(place: float, width: float = LINE_WIDTH) -> np.ndarray:
     return np.exp(-((_BINS - place) ** 2) / (2 * width**2))
 
 
+def _stands(
+    note: Note, assumed: float
+) -> tuple[tuple[int, int], float, float]:
+    """The two answers a note may be in, the bin of its line, its width."""
+    if note.hidden:
+        return FADES, bin_at(faded_radius(note.approach)), FADED_WIDTH
+    size = note.radius / assumed
+    return RINGS, bin_at(size * ring_radius(note.approach)), LINE_WIDTH
+
+
 def _faint_near(place, judged: np.ndarray) -> bool:
     """Whether an object here is too faint to have a label.
 
@@ -135,6 +148,15 @@ def _faint_near(place, judged: np.ndarray) -> bool:
     column, row = (int(value // STRIDE) for value in place)
     rows = slice(max(0, row - 2), row + 3)
     return bool((judged[rows, max(0, column - 2) : column + 3] == 0).any())
+
+
+def _draw(wanted: np.ndarray, lines: list[tuple[float, float]]) -> None:
+    """Lines as (bin, width) in two answers, so that no neighbours touch."""
+    turn, last = 0, -np.inf
+    for spot, width in sorted(lines):
+        turn = 1 - turn if spot - last < TOUCHING * width else 0
+        last = spot
+        np.maximum(wanted[turn], _line(spot, width), out=wanted[turn])
 
 
 def answer(
@@ -150,27 +172,31 @@ def answer(
     weight[EDGE] = 0
     if faint:  # Then nothing is known about the approaches of faint notes.
         first, last = (bin_at(faded_radius(a)) for a in FADED_SEEN)
-        weight[FADED, (first > _BINS) | (last < _BINS)] = 0
+        beyond = (first > _BINS) | (last < _BINS)
+        weight[np.ix_(FADES, beyond)] = 0
+    here: dict[tuple[int, int], list[tuple[float, float]]] = {
+        RINGS: [],
+        FADES: [],
+    }
     for note in notes:
         away = np.hypot(note.x - place[0], note.y - place[1])
-        here, elsewhere = (
+        near, elsewhere = (
             max(share * note.radius, pixels)
             for share, pixels in (HERE, ELSEWHERE)
         )
         if away > elsewhere:
             continue
-        size = note.radius / assumed
-        kind, spot, width = (
-            (FADED, bin_at(faded_radius(note.approach)), FADED_WIDTH)
-            if note.hidden
-            else (RING, bin_at(size * ring_radius(note.approach)), LINE_WIDTH)
-        )
-        if away > here or note.approach > FAINT:
-            weight[kind, np.abs(_BINS - spot) < 3 * width] = 0
+        kinds, spot, width = _stands(note, assumed)
+        if away > near or note.approach > FAINT:
+            weight[np.ix_(kinds, np.abs(_BINS - spot) < 3 * width)] = 0
         else:
-            wanted[kind] = np.maximum(wanted[kind], _line(spot, width))
-            wanted[EDGE] = _line(bin_at(size))
+            here[kinds].append((spot, width))
+            wanted[EDGE] = _line(bin_at(note.radius / assumed))
             weight[EDGE] = 1
+    for kinds, lines in here.items():
+        both = wanted[list(kinds)]
+        _draw(both, lines)
+        wanted[list(kinds)] = both
     weight[wanted > 0.05] = 1
     return wanted, weight
 
@@ -241,10 +267,12 @@ def calibrate_faded(
     read, rows = TorchRings(model, device), []
     for start in range(0, len(truth), 256):
         part = slice(start, start + 256)
-        answers = read(pictures[part])[:, FADED]
-        for odds, wanted in zip(answers, truth[part], strict=True):
+        answers = read(pictures[part])[:, FADES]
+        for both, wanted in zip(answers, truth[part], strict=True):
             errors = [
-                faded_approach(ring) - wanted for ring, _ in listed(odds)
+                faded_approach(ring) - wanted
+                for odds in both
+                for ring, _ in listed(odds)
             ]
             nearest = min(errors, key=abs, default=np.inf)
             if abs(nearest) < SAME_NOTE:
@@ -276,26 +304,66 @@ def recorded_examples(pool, waiting_most: int) -> Arrays:
     return pictures, wanted, weight
 
 
-def ring_loss(odds, wanted, weight):
+def _errors(odds, wanted, weight):
     """Cross-entropy that cares most about what is still wrong."""
     error = functional.binary_cross_entropy_with_logits(
         odds, wanted, reduction="none"
     )
     wrong = (wanted - odds.sigmoid()).abs().detach()
-    return (weight * wrong * error).sum() / len(odds)
+    return weight * wrong * error
+
+
+def _either_way(odds, wanted, weight):
+    """The error of two answers, where lines that touch may swap places.
+
+    Which of two notes goes first is for the network to decide. A rule would
+    leave it in doubt wherever the rule changes, and it would tell of one note
+    twice, or not at all.
+    """
+    swapped = _errors(odds, wanted.flip(1), weight.flip(1)).sum(1)
+    errors = _errors(odds, wanted, weight).sum(1)
+    lines = wanted.amax(1) > EMPTY
+    begins = lines & ~functional.pad(lines, (1, 0))[:, :-1]
+    groups = begins.cumsum(1) * lines  # 0 where there is no line.
+    sums = errors.new_zeros(2, len(odds), odds.shape[2])
+    sums[0].scatter_add_(1, groups, errors)
+    sums[1].scatter_add_(1, groups, swapped)
+    return sums.amin(0).sum()
+
+
+def ring_loss(odds, wanted, weight):
+    """The error of all answers for one place."""
+    parts = odds, wanted, weight
+    pairs = sum(
+        _either_way(*(part[:, list(kinds)] for part in parts))
+        for kinds in (RINGS, FADES)
+    )
+    edges = _errors(*(part[:, EDGE] for part in parts)).sum()
+    return (pairs + edges) / len(odds)
 
 
 def mistakes(odds, wanted, weight, close: float) -> tuple[int, int, int]:
-    """Count the lines, those not listed, and those listed but not there."""
-    beside = np.pad(wanted, 1)
-    peaks = (wanted > 0.7) & (wanted >= beside[:-2]) & (wanted > beside[2:])
-    lines = np.nonzero(peaks)[0]
-    found = [bin_at(radius) for radius, _ in listed(odds)]
-    missed = sum(all(abs(f - c) > close for f in found) for c in lines)
-    invented = sum(
-        weight[round(f)] == 1 and wanted[round(f)] < 0.1 for f in found
-    )
-    return len(lines), missed, invented
+    """Count the lines, those not listed, and those listed but not there.
+
+    Both come as two answers, and every line counts for one listed line.
+    """
+    beside = np.pad(wanted, ((0, 0), (1, 1)))
+    peaks = wanted > 0.7
+    peaks &= (wanted >= beside[:, :-2]) & (wanted > beside[:, 2:])
+    lines = np.nonzero(peaks)[1]
+    found = [bin_at(radius) for line in odds for radius, _ in listed(line)]
+    left = set(range(len(found)))
+    missed = 0
+    for line in lines:
+        gaps = {n: abs(found[n] - line) for n in left}
+        nearest = min(gaps, key=gaps.__getitem__, default=None)
+        if nearest is None or gaps[nearest] > close:
+            missed += 1
+        else:
+            left.remove(nearest)
+    asked = weight.min(0) == 1
+    invented = sum(asked[round(found[n])] for n in left)
+    return len(lines), missed, int(invented)
 
 
 class Trainer(PictureLearner):
@@ -325,20 +393,20 @@ class Trainer(PictureLearner):
     def examine(self, arrays: Arrays) -> dict:
         """The loss, and shares of all notes, on clips never trained on."""
         losses = []
-        kinds = {"ring": (RING, CLOSE), "faded": (FADED, FADED_CLOSE)}
+        kinds = {"ring": (RINGS, CLOSE), "faded": (FADES, FADED_CLOSE)}
         counts = {name: np.zeros(3) for name in kinds}
         for answer in self.answers(arrays, 512):
             losses.append(ring_loss(*answer).item())
-            for name, (line, close) in kinds.items():
-                rows = (part[:, line].cpu().numpy() for part in answer)
+            for name, (lines, close) in kinds.items():
+                rows = (part[:, lines].cpu().numpy() for part in answer)
                 for odds, wanted, weight in zip(*rows, strict=True):
                     counts[name] += mistakes(odds, wanted, weight, close)
         entry = {"held_out": round(float(np.mean(losses)), 4)}
         for name, count in counts.items():
             # Plain numbers: a checkpoint holds them, and loads nothing else.
-            lines, missed, invented = count.tolist()
-            entry[f"{name}_missed"] = round(missed / max(1, lines), 4)
-            entry[f"{name}_invented"] = round(invented / max(1, lines), 4)
+            total, missed, invented = count.tolist()
+            entry[f"{name}_missed"] = round(missed / max(1, total), 4)
+            entry[f"{name}_invented"] = round(invented / max(1, total), 4)
         return entry
 
 

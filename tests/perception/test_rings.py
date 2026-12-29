@@ -1,12 +1,20 @@
 import cv2
 import numpy as np
 import pytest
+import torch
 
 from osu_vision.frame import HEIGHT, WIDTH, ring_radius
 from osu_vision.perception.reading import BIAS_KNOTS, Detection
+from osu_vision.perception.ring_network import (
+    LINES,
+    OLDER_TASK,
+    RingNetwork,
+    load_rings,
+)
 from osu_vision.perception.rings import (
     ANGLES,
     FADED,
+    OTHER_RING,
     RADII,
     RING,
     RingEye,
@@ -43,8 +51,8 @@ class Brightest(Reader):
 
     def __call__(self, pictures):
         line = pictures[..., :3].astype(np.float32).mean(1) / 255
-        odds = np.where(line > 0.3, 6 * line, -6.0)
-        return odds.transpose(0, 2, 1)
+        odds = np.where(line > 0.3, 6 * line, -6.0).transpose(0, 2, 1)
+        return np.concatenate([odds, np.full_like(odds[:, :2], -6.0)], 1)
 
 
 brightest = Brightest()
@@ -138,6 +146,45 @@ def test_one_ring_asked_for_twice_stays_one_note():
     assert note.approach == pytest.approx(0.4, abs=0.03)
 
 
+class TightPair(Reader):
+    """A reader that lists two notes which are due right after each other.
+
+    From the first two places it sees both, from any other only one.
+    """
+
+    def __call__(self, pictures):
+        odds = np.full((len(pictures), LINES, RADII), -6.0)
+        odds[:, RING, round(bin_at(ring_radius(0.40)))] = 4.0
+        odds[1:, RING, round(bin_at(ring_radius(0.40)))] = 5.0
+        odds[:, OTHER_RING, round(bin_at(ring_radius(0.42)))] = 3.0
+        odds[2:, OTHER_RING] = -6.0
+        return odds
+
+
+@pytest.mark.parametrize("heads", [1, 2, 3])
+def test_two_notes_that_are_due_almost_together_stay_two(heads):
+    """However many heads the detector sees on the spot."""
+    asked = [head(140 + i, 110, 0.41) for i in range(heads)]
+    found = reread(asked, ring_image(), TightPair())
+    readings = sorted(note.approach for note in found)
+    assert readings == pytest.approx([0.40, 0.42], abs=0.01)
+
+
+def test_an_older_network_tells_what_it_told_before(tmp_path):
+    network, path = RingNetwork().eval(), tmp_path / "rings.pt"
+    older = network.state_dict()
+    for name in ("lines.weight", "lines.bias"):
+        older[name] = older[name][:OTHER_RING]
+    for name in ("whole.6.weight", "whole.6.bias"):
+        older[name] = older[name][:RADII]
+    torch.save({"model": older, "task": OLDER_TASK}, path)
+    pictures = torch.rand(2, 9, ANGLES, RADII)
+    with torch.inference_mode():
+        then, now = network(pictures), load_rings(path, "cpu")(pictures)
+    torch.testing.assert_close(now[:, :OTHER_RING], then[:, :OTHER_RING])
+    assert (now[:, OTHER_RING:] < -10).all()
+
+
 def test_each_ring_goes_to_the_kind_of_note_that_was_read_closest():
     image = ring_image((140, 110, 0.2), (140, 110, 0.6))
     heads = [
@@ -158,7 +205,7 @@ class FadedStack(Reader):
     """A reader that always lists three faded notes and one ring."""
 
     def __call__(self, pictures):
-        odds = np.full((len(pictures), 3, RADII), -6.0)
+        odds = np.full((len(pictures), LINES, RADII), -6.0)
         for approach in (0.5, 0.75, 0.95):  # The last one is too faint.
             odds[:, FADED, round(bin_at(faded_radius(approach)))] = 5.0
         odds[:, RING, round(bin_at(ring_radius(0.2)))] = 5.0

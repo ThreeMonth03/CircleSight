@@ -1,14 +1,21 @@
 import numpy as np
+import pytest
 import torch
 
 from osu_vision.datasets.labels import Labels
 from osu_vision.frame import HEIGHT, WIDTH, ring_radius
 from osu_vision.perception.reading import Detection
-from osu_vision.perception.ring_network import RingNetwork, TorchRings
+from osu_vision.perception.ring_network import (
+    LINES,
+    RingNetwork,
+    TorchRings,
+)
 from osu_vision.perception.rings import (
     ANGLES,
     EDGE,
     FADED,
+    OTHER_FADED,
+    OTHER_RING,
     RADII,
     RING,
     RingEye,
@@ -66,6 +73,26 @@ def test_only_rings_centred_here_are_wanted():
     assert weight[ring_bin(beside)] == 1
 
 
+@pytest.mark.parametrize(
+    ("hidden", "one", "other"),
+    [(False, RING, OTHER_RING), (True, FADED, OTHER_FADED)],
+)
+def test_notes_right_behind_each_other_take_turns(hidden, one, other):
+    """So that their lines never run together in one answer."""
+    tight = [Note(100, 80, a, 16, hidden) for a in (0.5, 0.53, 0.56)]
+    alone = Note(100, 80, 0.8, 16, hidden)
+    wanted, weight = answer((100, 80), [alone, *tight[::-1]], 16)
+    for note, line, wrong in (
+        (tight[0], one, other),
+        (tight[1], other, one),
+        (tight[2], one, other),
+        (alone, one, other),
+    ):
+        assert wanted[line, ring_bin(note)] > 0.8
+        assert wanted[wrong, ring_bin(note)] < wanted[line, ring_bin(note)]
+    assert weight[[one, other]].all()
+
+
 def test_lines_stand_where_a_wrong_size_puts_them():
     """The network can only learn what the picture shows."""
     note = Note(100, 80, 0.5, 16)
@@ -84,7 +111,7 @@ def test_with_hidden_the_stacked_notes_are_wanted_as_faded_ones():
     assert not wanted[RING].any()  # And saying otherwise is a mistake.
     assert weight[RING].all()
     for note in notes:  # There is no ring that a wrong size could move.
-        assert wanted[FADED, ring_bin(note)] > 0.9
+        assert wanted[[FADED, OTHER_FADED], ring_bin(note)].max() > 0.9
     far = round(bin_at(faded_radius(0.95)))
     assert weight[FADED, far] == 0  # The next note may be fading in.
     _, weight = answer((101, 81), notes, assumed=17, faint=False)
@@ -111,23 +138,24 @@ def test_clips_without_any_note_give_no_examples():
     parts = examples(*clips, np.random.default_rng(0))
     assert [part.shape for part in parts] == [
         (0, ANGLES, RADII, 9),
-        (0, 3, RADII),
-        (0, 3, RADII),
+        (0, LINES, RADII),
+        (0, LINES, RADII),
     ]
 
 
 def test_mistakes_count_what_is_missing_and_what_is_made_up():
     notes = [Note(0, 0, 0.3, 16), Note(0, 0, 0.6, 16)]
-    wanted, weight = (part[RING] for part in answer((0, 0), notes, 16))
-    odds = np.full(RADII, -8.0)
-    odds[ring_bin(notes[0])] = 4.0
-    odds[5] = 4.0
+    lines = [RING, OTHER_RING]
+    wanted, weight = (part[lines] for part in answer((0, 0), notes, 16))
+    odds = np.full((2, RADII), -8.0)
+    odds[0, ring_bin(notes[0])] = 4.0
+    odds[0, 5] = 4.0
     assert mistakes(odds, wanted, weight, 2) == (2, 1, 1)
-    assert mistakes(np.where(wanted > 0.7, 4, -8), wanted, weight, 2) == (
-        2,
-        0,
-        0,
-    )
+    right = np.where(wanted > 0.7, 4, -8)
+    assert mistakes(right, wanted, weight, 2) == (2, 0, 0)
+    assert mistakes(right[::-1], wanted, weight, 2) == (2, 0, 0)
+    twice = right.max(0, keepdims=True).repeat(2, 0)
+    assert mistakes(twice, wanted, weight, 2) == (2, 0, 2)
 
 
 class Flattening(RingNetwork):
@@ -137,7 +165,7 @@ class Flattening(RingNetwork):
         super().__init__()
         readings = 0.62 + 0.8 * (np.asarray(truth) - 0.62)
         gaps = np.arange(RADII) - bin_at(faded_radius(readings))[:, None]
-        odds = np.full((len(truth), 3, RADII), -9.0, np.float32)
+        odds = np.full((len(truth), LINES, RADII), -9.0, np.float32)
         odds[:, FADED] = np.maximum(4 - gaps**2, -9)
         self.answers = torch.from_numpy(odds)
 
@@ -165,6 +193,23 @@ def test_the_loss_prefers_the_right_ring():
     truth = torch.from_numpy(wanted)[None], torch.from_numpy(weight)[None]
     right = torch.from_numpy(12 * wanted - 6)[None]
     assert ring_loss(right, *truth) < ring_loss(right.roll(9), *truth) / 5
+
+
+def test_the_loss_leaves_open_which_note_is_told_where():
+    """But two notes that touch may not end up in one answer."""
+    notes = [Note(0, 0, a, 16) for a in (0.2, 0.5, 0.52)]
+    wanted, weight = answer((0, 0), notes, 16)
+    truth = torch.from_numpy(wanted)[None], torch.from_numpy(weight)[None]
+    right = torch.from_numpy(12 * wanted - 6)[None]
+    middle = round(bin_at(ring_radius(0.35)))
+    lines = [RING, OTHER_RING]
+    swapped = right.clone()
+    swapped[:, lines, middle:] = right[:, lines[::-1], middle:]
+    same = ring_loss(right, *truth).item()
+    assert ring_loss(swapped, *truth).item() == pytest.approx(same)
+    joined, both = right.clone(), right[:, lines].amax(1)
+    joined[:, RING], joined[:, OTHER_RING] = both, -6.0
+    assert ring_loss(joined, *truth) > 5 * ring_loss(right, *truth)
 
 
 def batches(first):
