@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
 from osu_vision.control.command import Command
 from osu_vision.control.motion import Motion
-from osu_vision.learned.journal import Journal
+from osu_vision.learned.journal import CENTRE, Journal
 
 LENGTH_MS = 64  # Of a plan: longer than nearly every gap between pictures.
 KNOT_MS, KNOTS = 8, 8  # The way is told at every eighth millisecond.
@@ -22,6 +22,9 @@ APART_MS = 25  # At least, between two presses.
 CLEAR_MS = (
     45  # Without a press of its own, no key goes down so shortly before.
 )
+
+
+BESIDE_PX = 20.0  # The cursor and its glow reach about half as far.
 
 
 @dataclass(frozen=True)
@@ -100,6 +103,21 @@ class _Fingers:
             and bool(self._wanted[knot - 1 : knot + 1].all())
             and clear
         )
+
+
+def beside_the_middle(answer: Answer, here: complex) -> Answer:
+    """The same way, but round the spot where a spinner may show up.
+
+    With Hidden, all there is to see of a spinner is a dot in the middle. A
+    cursor that waits there covers it, so it would never begin to turn.
+    """
+    steps = (answer.path[:, 0] + 1j * answer.path[:, 1]) * PATH_UNIT_PX
+    away = here + steps - CENTRE
+    far = np.abs(away)
+    direction = np.where(far > 0, away / np.where(far > 0, far, 1), 1)
+    steps = direction * np.maximum(far, BESIDE_PX) + CENTRE - here
+    path = np.stack([steps.real, steps.imag], axis=1) / PATH_UNIT_PX
+    return replace(answer, path=path)
 
 
 def _hand(journal: Journal) -> Motion:
