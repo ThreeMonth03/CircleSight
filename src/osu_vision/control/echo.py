@@ -33,9 +33,10 @@ LEAD_STEP_MS = 0.05  # Per picture, so that no rhythm breaks.
 # made the echo agree with it.
 FLASH_MS = 12.0
 # The lead stays where it is unless the echo is further away than this, and
-# then goes on until they agree. In those six plays the echo was up to 14 ms
-# off for a while, and the lead stayed within 3 ms of the right one on average.
-FAR_MS, AGREED_MS = 10.0, 0.5
+# then goes on until they agree. In 25 real plays on one computer the echo was
+# up to 14 ms off for a while. With a limit of 10 ms it led three of them
+# astray, once so far that every note was hit late.
+FAR_MS, AGREED_MS = 15.0, 0.5
 # How much later notes seem to go for each millisecond that the pictures are
 # further apart than usual, beyond what the keys must make up for. Nine real
 # plays gave 1.30 to 1.45, against the steady clock of their songs.
