@@ -27,6 +27,7 @@ TOO_EARLY_MS = 400.0  # A press before this is ignored, not a miss.
 TAIL, CHECK = 150, 30  # What a kept slider end adds, and a dot or a turn.
 FOLLOW_RADII = 2.4
 TAIL_EARLY_MS = 36.0  # Letting go this long before the end is fine.
+LAST_LOOK_MS = 1.0  # The game looks once more when a slider has ended.
 # FL: the light gets smaller at a combo of 100 and of 200.
 LIGHT_RADII = {0: 125.0, 100: 101.6, 200: 78.1}
 LIGHT_PER_MS = 0.0166  # Share of the way to the cursor the light covers.
@@ -72,7 +73,7 @@ class Game:
         self.timeline, self.interface = Timeline(chart), Interface(rng)
         self.play = Play(self.timeline)
         self.play.gone_ms[:] = np.inf
-        self.play.holding = False
+        self.play.followed = set()
         self.play.lost_ends[:] = True  # Until they are kept.
         count = len(chart.objects)
         self.results = np.full(count, WAITING)
@@ -102,7 +103,7 @@ class Game:
         image = Painter(self.timeline, now, self.style, self.play).paint()
         if self.light is not None:
             radius = self.light_radius * self.style.scale
-            dimmed = self.play.holding and self.timeline.slides(now)
+            dimmed = self.play.follows(self.timeline.going_on(now))
             drawing.spotlight(image, self.light, radius, dimmed)
         self.interface.draw(image)
         if self._last is not None:
@@ -112,13 +113,7 @@ class Game:
 
     def lasting(self, now: float) -> list[tuple[int, HitObject]]:
         """The sliders and spinners that go on at this moment."""
-        first = max(0, self._next - 3)
-        around = self.chart.objects[first : self._next + 40]
-        return [
-            (index, obj)
-            for index, obj in enumerate(around, first)
-            if obj.start_ms <= now < obj.end_ms
-        ]
+        return [(s.index, s.obj) for s in self.timeline.going_on(now)]
 
     @property
     def light_radius(self) -> float:
@@ -211,31 +206,46 @@ class Game:
         )
         self.errors[index] = error
         self._judge(index, now, result)
+        obj = self.chart.objects[index]
+        if result and obj.kind == SLIDER:
+            # Pressed late, all that has passed counts, even the end, if the
+            # cursor is in the large circle around the ball.
+            self.play.followed.add(index)
+            if now >= obj.end_ms and self._on_ball(index, now, spot):
+                self._keep_tail(index, now)
 
     def _keep(self, now, spot, pressed: bool, elapsed: float) -> None:
         """Follow slider balls and turn spinners."""
-        holding = False
+        followed = self.play.followed
         for shown in self.timeline.near(now, 0.0):
-            obj = shown.obj
-            if not obj.start_ms < now < obj.end_ms:
+            index, obj = shown.index, shown.obj
+            last_ms = LAST_LOOK_MS if obj.kind == SLIDER else 0.0
+            if not obj.start_ms < now < obj.end_ms + last_ms:
                 continue
-            hold = self.holds.setdefault(shown.index, _Hold())
+            hold = self.holds.setdefault(index, _Hold())
             hold.asked_ms += elapsed
             if obj.kind == SPINNER:
                 step = self._turn(spot)
                 hold.turn(step if pressed else 0.0)
                 continue
-            held = pressed and self._on_ball(obj, now, spot)
-            self._check(shown.index, now, held)
-            if held:
-                hold.kept_ms += elapsed
-                holding = True
-                if now >= obj.end_ms - TAIL_EARLY_MS and not hold.tail_kept:
-                    hold.tail_kept = True
-                    self.play.lost_ends[shown.index] = False
-                    self._count(True)
-                    self.health.tail_kept(now)
-        self.play.holding = holding
+            held = pressed and self._on_ball(index, now, spot)
+            self._check(index, now, held)
+            if not held:
+                followed.discard(index)
+                continue
+            followed.add(index)
+            hold.kept_ms += elapsed
+            if now >= obj.end_ms - TAIL_EARLY_MS:
+                self._keep_tail(index, now)
+
+    def _keep_tail(self, index: int, now: float) -> None:
+        hold = self.holds.setdefault(index, _Hold())
+        if hold.tail_kept or self.results[index] == WAITING:
+            return
+        hold.tail_kept = True
+        self.play.lost_ends[index] = False
+        self._count(True)
+        self.health.tail_kept(now)
 
     def _check(self, index: int, now: float, held: bool) -> None:
         """Judge the dots and turns that the ball has just passed.
@@ -266,10 +276,12 @@ class Game:
         share = (hold.turns + hold.farthest) * rate / asked
         return next((worth for least, worth in TURNED if share >= least), MISS)
 
-    def _on_ball(self, slider: HitObject, now: float, spot) -> bool:
+    def _on_ball(self, index: int, now: float, spot) -> bool:
+        """Around a ball that is followed already there is more room."""
+        ball = self.chart.objects[index].position_at(now)
         reach = self.chart.radius
-        reach *= FOLLOW_RADII if self.play.holding else 1.0
-        return bool(np.hypot(*(slider.position_at(now) - spot)) < reach)
+        reach *= FOLLOW_RADII if index in self.play.followed else 1.0
+        return bool(np.hypot(*(ball - spot)) < reach)
 
     def _turn(self, spot) -> float:
         angle = float(np.arctan2(*(spot - OSU_CENTRE)[::-1]))

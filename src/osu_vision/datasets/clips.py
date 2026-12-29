@@ -152,7 +152,7 @@ def sample_play(timeline: Timeline, rng: np.random.Generator) -> Play:
         marks = rng.choice((OK, MEH, MISS), count, p=(0.45, 0.2, 0.35))
         play.results = np.where(late, marks, GREAT)
         play.lost_ends = rng.random(count) < 0.3
-    play.holding = rng.random() < 0.7
+    play.followed = set(np.flatnonzero(rng.random(count) < 0.7).tolist())
     play.first_visible = rng.random() < 0.8
     return play
 
@@ -182,7 +182,7 @@ def chart_clip(timeline: Timeline, style: Style, rng) -> Clip:
     if rng.random() < LIGHT_SHARE:
         light = style.scale * rng.uniform(*LIGHT_RADIUS)
     behind_ms = rng.uniform(0, 80)  # The light follows with a delay.
-    dimmed = play.holding and timeline.slides(now)
+    dimmed = play.follows(timeline.going_on(now))
     frames = []
     for lag in sample_lags(rng):
         frame = Painter(timeline, now - lag, style, play).paint()

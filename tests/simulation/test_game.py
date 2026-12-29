@@ -106,6 +106,53 @@ def test_dots_and_turns_count_only_while_the_slider_is_held():
     assert json.loads(json.dumps(lost)) == lost  # Exams are kept as JSON.
 
 
+def a_slider(start, end, y, x=100.0, length=200.0):
+    path = np.linspace([x, y], [x + length, y], 51).astype(np.float32)
+    return HitObject(SLIDER, x, y, start, end, path=path)
+
+
+def test_sliders_that_overlap_are_followed_each_by_itself():
+    """Being on one ball gives no more room around the other.
+
+    The second runs 1.5 radii below the first, inside of the large circle that
+    only a ball has that is followed already.
+    """
+    radius = game_of(circle(0)).chart.radius
+    first = a_slider(1000, 2000, 100)
+    second = a_slider(1100, 2000, 100 + 1.5 * radius)
+    beside, on_both = game_of(first, second), game_of(first, second)
+    for game, reaches_over in ((beside, False), (on_both, True)):
+        click(game, 1000)
+        x, y = game.style.to_pixels((second.x, second.y))
+        game.act(1100, Command(x, y, True, 1))
+        for now in range(1101, 2002):
+            # Off the second ball for a moment, and then only near to it.
+            on = first if now > 1150 or not reaches_over else second
+            away = 0 if reaches_over or now > 1150 else -2.5 * radius
+            px, py = game.style.to_pixels(on.position_at(now) + (0, away))
+            game.act(now, Command(px, py, True, 1))
+    assert beside.holds[0].tail_kept
+    assert not beside.holds[1].tail_kept
+    assert on_both.holds[0].tail_kept
+    assert on_both.holds[1].tail_kept
+
+
+def test_a_slider_from_long_ago_still_goes_on():
+    others = [circle(1100.0 + 50 * n, x=400) for n in range(12)]
+    game = game_of(a_slider(1000, 4000, 100), *others)
+    game.act(3000, Command(0, 0, False, 0))
+    assert [index for index, _ in game.lasting(3000)] == [0]
+
+
+def test_a_very_short_slider_that_is_pressed_late_is_kept_whole():
+    slider = a_slider(1000, 1004, 100, length=4)
+    in_time, away = game_of(slider), game_of(slider)
+    click(in_time, 1010)
+    assert in_time.report()["combo"] == 2
+    away.act(1010, Command(0, 0, True, 0))
+    assert away.report()["combo"] == 0
+
+
 def spin(turns_per_minute, *, back_and_forth=False, speed=1.0):
     """What a spinner of three seconds on the clock of the player is worth."""
     spinner = HitObject(SPINNER, 256, 192, 1000, 4000, True)

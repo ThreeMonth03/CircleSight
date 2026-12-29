@@ -62,13 +62,13 @@ class Timeline:
             if shown.obj.end_ms > now - AFTER_MS
         ]
 
-    def slides(self, now: float) -> bool:
-        """Whether a slider is running."""
-        return any(
-            shown.obj.kind == SLIDER
-            and shown.obj.start_ms <= now < shown.obj.end_ms
+    def going_on(self, now: float) -> list[Shown]:
+        """The sliders and spinners of this moment. Several may overlap."""
+        return [
+            shown
             for shown in self.near(now, 0.0)
-        )
+            if shown.obj.start_ms <= now < shown.obj.end_ms
+        ]
 
 
 class Play:
@@ -78,8 +78,16 @@ class Play:
         self.gone_ms = np.array(timeline.starts, np.float64)
         self.results = np.full(len(self.gone_ms), verdicts.GREAT)
         self.lost_ends = np.zeros(len(self.gone_ms), bool)
-        self.holding = True  # Whether sliders are being followed.
+        # The sliders whose ball the cursor is on: each for itself.
+        self.followed = set(range(len(self.gone_ms)))
         self.first_visible = True  # osu!lazer spares the first note from HD.
+
+    def follows(self, going_on: list[Shown]) -> bool:
+        """Whether any of these is a slider that is being followed."""
+        return any(
+            shown.obj.kind == SLIDER and shown.index in self.followed
+            for shown in going_on
+        )
 
     def shows(self, index: int) -> bool:
         """Whether a note keeps its approach circle even with HD."""
@@ -325,7 +333,8 @@ class Painter:
             inner, edge = style.radius * OUTLINE_RATIO, self._outline(shown)
             drawing.ring(self.image, ball, inner, edge, self.line, 1)
         # The follow circle only shows while tracking.
-        if skin.follow_circle and self.play.holding and self._gone(shown):
+        followed = shown.index in self.play.followed
+        if skin.follow_circle and followed and self._gone(shown):
             size, alpha = effects.follow_circle(
                 (self.now - self.play.gone_ms[shown.index]) * style.rate,
                 (self.now - obj.end_ms) * style.rate,
