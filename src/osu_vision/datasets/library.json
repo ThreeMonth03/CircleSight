@@ -876,7 +876,6 @@
   {"map": 4352411, "md5": "3f060bd73b4573b2c1fd783c32993374", "stars": 6.25, "name": "cygnus - Darkness Parade [Dogura Magura]"},
   {"map": 4352324, "md5": "4799e10ece4471feccead61f46f06a47", "stars": 6.47, "name": "Will Stetson - KOALA [Expert]"},
   {"map": 1414172, "md5": "31a7755c8d92053549dc804c6b61a35a", "stars": 6.48, "name": "Akitsuki Fuuka CV:Lynn - Fair wind [cRyo&xsrs's Extreme]"},
-  {"map": 2020374, "md5": "2083a6edbcb37492269329af6e11a6ea", "stars": 5.33, "name": "Silentroom - Nhelv [Extra]"},
   {"map": 4352790, "md5": "9f35fa7e4235182a5f929bedaa632adc", "stars": 4.97, "name": "senya - Koborezu no Negaigoto [Satellite]"},
   {"map": 3840580, "md5": "0fc1210c03df2a8da2f62fc9f5b1ad62", "stars": 4.76, "name": "TWOFIVE - Unlimited R [Genocide Cutter]"},
   {"map": 2149694, "md5": "5e9c3375249a53e272ecdb23a79b6a8e", "stars": 4.82, "name": "Enter Shikari - Wall [piroshki's Insane]"},
@@ -2010,7 +2009,6 @@
   {"map": 2387523, "md5": "95663e992e0054d862cf09add7f27420", "stars": 9.76, "name": "Fleshgod Apocalypse - Mitra [Eternal]"},
   {"map": 3421288, "md5": "09be5d773a4691e11178f3863aa1a200", "stars": 10.23, "name": "Reol - Cyber Thunder Cider [CS7]"},
   {"map": 5790747, "md5": "d8bb94119ccb6947a3bf80d76ad6ff98", "stars": 10.17, "name": "Various Artists - Jump Pack 4 [Blimp (Cut Ver.)]"},
-  {"map": 4221443, "md5": "3a117baf464d2e9bdd524d613314d363", "stars": 10.18, "name": "Silentroom - Nhelv [Lol]"},
   {"map": 5013419, "md5": "cc8873d831e5973c33d2b1dcebd3fc80", "stars": 10.12, "name": "Tsubaki - Alice In Wonderland (feat. UX) DELTA [THETA]"},
   {"map": 5604888, "md5": "3be2a0ae923a01c9fd350e6bed22e4a5", "stars": 9.98, "name": "SOUND HOLIC feat. Nana Takahashi - XINOBIKILL [apoq]"},
   {"map": 5115297, "md5": "f20e2843f6b0e7f07f008e10ad076f0b", "stars": 9.9, "name": "Phoneboy - Nevermind (feat. Justin Magnaye) (Nightcore Mix) DELTA [GAMMA]"},
@@ -2819,7 +2817,8 @@
   {"map": 1606114, "md5": "a571e9f0dc2e26ace50a2c442a2e49de", "stars": 10.29, "name": "Luze - Ikusauta Orglry [? 2014]"}
  ],
  "gimmick": [
-  {"map": 2571051, "md5": "95bb3f201cb9e36f94539d352a3c96f9", "stars": 48.03, "name": "Frums - XNOR XNOR XNOR [.-- .-. --- -. --. .-- .- -.--]"}
+  {"map": 2571051, "md5": "95bb3f201cb9e36f94539d352a3c96f9", "stars": 48.03, "name": "Frums - XNOR XNOR XNOR [.-- .-. --- -. --. .-- .- -.--]"},
+  {"map": 4679228, "md5": "9ca996843303821aae02e468a2e20f16", "stars": 252.6, "name": "Silentroom - Nhelv [KATASTROPHE]"}
  ],
  "tag": [
   {"map": 48874, "md5": "1a15adcf05dddddfe5d9b814f77a4e41", "stars": 4.84, "name": "Hanazawa Kana - Renai Circulation (Full ver.) [TAG2]"},

@@ -62,6 +62,9 @@ APPROACH_RATES = -5.0, 0.0, 3.0, 5.0, 7.0, 9.0, 11.0
 # Large circles hide each other, small ones are hard to hit.
 CIRCLE_SIZES = 0.0, 2.0, 4.0, 6.0, 8.0, 10.0
 PAIR_GAPS_MS = 45, 30, 20, 15, 10
+# Up to 28 and up to 85 sliders at once, where most songs have one at most.
+# Players up to v10 practised two easier difficulties of the first song.
+OVERLAPPING = 4679228, 2571051
 
 
 @dataclass(frozen=True)
@@ -115,6 +118,21 @@ def _pairs() -> tuple[Case, ...]:
     )
 
 
+def _overlaps() -> tuple[Case, ...]:
+    """Sliders that begin while others run, drawn at random and real ones."""
+    drawn = tuple(
+        Case(
+            f"overlap {'fast' if hard else 'slow'} {turn} {mods}".rstrip(),
+            "overlap",
+            hard,
+            mods=mods,
+            turn=turn,
+        )
+        for hard, mods, turn in product((True, False), ("", "HD"), (1, 2, 3))
+    )
+    return (*drawn, *_songs(OVERLAPPING, ("", "HD")))
+
+
 def groups() -> tuple[Group, ...]:
     """Everything that is asked, in the order of the report."""
     return (
@@ -140,6 +158,7 @@ def groups() -> tuple[Group, ...]:
         ),
         Group("pairs", _pairs()),
         Group("mazes", tuple(c for c in slider_cases() if c.source == "maze")),
+        Group("overlaps", _overlaps()),
         Group("steady FL", _songs(STEADY, _with_light(STEADY_MODS))),
         Group("crowded FL", _songs(CROWDED, _with_light(READING_MODS))),
         Group(

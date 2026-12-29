@@ -66,6 +66,9 @@ SPINNER_SHARE = 0.12  # Of the games; few charts have one.
 # Few maps have double taps, but where they do each one breaks the combo. A
 # player that met them only by themselves pressed once for two in a real map.
 DOUBLED_SHARE = 0.15
+# Of the games: sliders that run at the same time, which only 40 of 2500 maps
+# have.
+OVERLAP_SHARE = 0.06
 DOTTED_SHARE = 0.25  # Charts whose sliders all get dots.
 # Each kind of mod is drawn by itself, so that every combination comes up.
 HIDDEN_CHANCE, FLASHLIGHT_CHANCE = 0.5, 0.12
@@ -217,10 +220,23 @@ def _real_chart(part: str, slow: bool, rng: np.random.Generator) -> Chart:
     return _excerpt(chart, rng.uniform(*SECONDS), rng)
 
 
-def _generated_chart(slow: bool, rng: np.random.Generator) -> Chart:
-    shares = SLOW_FAMILIES if slow else FAMILY_SHARES
-    chances = np.array(list(shares.values()))
-    family = str(rng.choice(list(shares), p=chances / chances.sum()))
+def _usual_chart(part: str, slow: bool, rng: np.random.Generator) -> Chart:
+    """A real chart, one with sliders that overlap, or any other."""
+    if rng.random() < OVERLAP_SHARE:
+        return _generated_chart(slow, rng, "overlap")
+    if rng.random() < (SLOW_LIBRARY_SHARE if slow else LIBRARY_SHARE):
+        return _real_chart(part, slow, rng)
+    return _generated_chart(slow, rng)
+
+
+def _generated_chart(
+    slow: bool, rng: np.random.Generator, family: str = ""
+) -> Chart:
+    """A chart of this family, or of any."""
+    if not family:
+        shares = SLOW_FAMILIES if slow else FAMILY_SHARES
+        chances = np.array(list(shares.values()))
+        family = str(rng.choice(list(shares), p=chances / chances.sum()))
     any_rate, any_size = rng.random() < 0.3, rng.random() < 0.2
     rates = (1, 8.5) if slow else (0, 10.3) if any_rate else (8, 10)
     difficulty = Difficulty(
@@ -286,14 +302,10 @@ def sample_game(part: str, rng: np.random.Generator) -> Game:
     """Any map, mods and look that the player may meet."""
     slow = rng.random() < SLOW_SHARE
     calm = slow and rng.random() < 0.5
-    mods = draw_mods(rng, calm)
-    library = SLOW_LIBRARY_SHARE if slow else LIBRARY_SHARE
     if not slow and rng.random() < RUSH_SHARE:
         chart, mods = rush(rng), "HD" if rng.random() < HIDDEN_CHANCE else ""
-    elif rng.random() < library:
-        chart = _real_chart(part, slow, rng)
     else:
-        chart = _generated_chart(slow, rng)
+        chart, mods = _usual_chart(part, slow, rng), draw_mods(rng, calm)
     if rng.random() < SPINNER_SHARE:
         chart = with_spinner(chart, rng)
     if rng.random() < DOTTED_SHARE:
