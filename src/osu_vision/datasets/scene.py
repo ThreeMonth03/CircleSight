@@ -16,7 +16,7 @@ import numpy as np
 from osu_vision.datasets import drawing, effects, verdicts
 from osu_vision.datasets.beatmap import SLIDER, SPINNER, Chart, HitObject
 from osu_vision.datasets.labels import Labels, WayAhead
-from osu_vision.datasets.style import OSU_CENTRE, Style
+from osu_vision.datasets.style import HIDDEN_IN, OSU_CENTRE, Style
 from osu_vision.frame import WAY_PX, ring_radius
 
 VISIBLE_ALPHA = 0.35
@@ -25,6 +25,7 @@ OUTLINE_RATIO = 0.858
 AFTER_MS = effects.LIGHT_MS / 0.75  # With HT things stay longer.
 THINNEST_PX = 0.8
 ARROW_SIZE = 0.28  # In radii.
+HIDDEN_LEFT = 1 - HIDDEN_IN  # With HD a head has come up by then.
 SPINNER_RING = 114.0  # osu! pixels, for a picture of normal size.
 
 
@@ -415,12 +416,26 @@ def _label_bodies(labels: Labels, near, now, style: Style, play) -> None:
             labels.arrow(path[end], clear)
 
 
+def _head_alpha(obj: HitObject, now, style: Style, hidden: bool) -> float:
+    """How well a picture shows where to press.
+
+    With HD the head of a slider goes long before it is due, but its body
+    stays: at AR 10 it is even brightest then, and lies on top of the others.
+    """
+    alpha = style.alpha_of(max(0.0, obj.start_ms - now), hidden)
+    if not hidden or obj.kind != SLIDER:
+        return alpha
+    if obj.start_ms - now > style.preempt * HIDDEN_LEFT:
+        return alpha
+    return max(alpha, _body_alpha(obj, now, style, hidden))
+
+
 def _label_heads(labels: Labels, heads, now, style: Style) -> None:
     """Heads are (object, hidden), the earliest first."""
     clear = []
     for obj, hidden in heads:
         remaining = max(0.0, obj.start_ms - now)
-        alpha = style.alpha_of(remaining, hidden)
+        alpha = _head_alpha(obj, now, style, hidden)
         point = style.to_pixels((obj.x, obj.y))
         if alpha >= VISIBLE_ALPHA:
             approach = remaining / style.preempt

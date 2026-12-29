@@ -228,14 +228,21 @@ class RingEye:
                 )
             ]
             for head, answer in zip(asked, answers, strict=True)
+            if not by_body(head)
         ]
         found = [_note(line, asked) for line in _once_each(told)]
         unread = [
             head
             for head in asked
-            if not any(_together(head, other) for other in found)
+            if by_body(head)
+            or not any(_together(head, other) for other in found)
         ]
         return unread + found
+
+
+def by_body(head: Detection) -> bool:
+    """Whether a head with HD is gone, and only its slider still tells it."""
+    return head.hidden and head.approach < FADED_SEEN[0]
 
 
 def _ringed(answer: np.ndarray, size: float) -> Iterator[tuple[float, float]]:

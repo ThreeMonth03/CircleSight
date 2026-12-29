@@ -237,6 +237,18 @@ def test_with_hidden_the_faded_notes_of_a_stack_are_told_apart():
     assert all(note.hidden for note in found)
 
 
+def test_a_slider_of_which_only_the_body_is_left_keeps_its_time():
+    """What still fades on the same spot is told besides."""
+    late = head(140, 110, 0.2, hidden=True)
+    found = reread([late], ring_image(), FadedStack())
+    assert [note.approach for note in found] == [0.2]
+    fading = head(140, 110, 0.62, hidden=True)
+    found = reread([late, fading], ring_image(), FadedStack())
+    assert sorted(note.approach for note in found) == pytest.approx(
+        [0.2, 0.5, 0.75], abs=0.01
+    )
+
+
 def test_a_note_is_told_how_bright_it_is_and_what_is_around_it():
     image = np.zeros((HEIGHT, WIDTH, 9), np.uint8)
     image[..., :3] = 51

@@ -116,14 +116,19 @@ class Note:
 
 
 def notes_of(target: np.ndarray) -> list[Note]:
-    """The labelled notes, from the maps that the detector learns."""
+    """The labelled notes, from the maps that the detector learns.
+
+    Without those with HD of which only the slider body is left.
+    """
     notes = []
     for row, column in np.argwhere(target[HEAD] == 1):
         cell = target[:, row, column].astype(np.float64)
         x, y = column + cell[OFFSET_X], row + cell[OFFSET_Y]
         radius = cell[SIZE] * SIZE_UNIT_PX
         place = x * STRIDE, y * STRIDE
-        notes.append(Note(*place, cell[APPROACH], radius, cell[HIDDEN] > 0))
+        note = Note(*place, cell[APPROACH], radius, cell[HIDDEN] > 0)
+        if not (note.hidden and note.approach < FADED_SEEN[0]):
+            notes.append(note)
     return notes
 
 
