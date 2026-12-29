@@ -25,9 +25,9 @@ ANGLES, RADII = 64, 83
 # In note radii: well inside a note, and just outside a ring that appears.
 NEAREST, FARTHEST = 0.2, 4.3
 # The answers: approach rings, the edge of the note itself, and with HD the
-# rings that the notes would have. Of notes that are due right after each
-# other, every other one is told in an answer of its own: in one answer such
-# lines would run together.
+# rings that the notes would have. There are two answers for each, and notes
+# that are due right after each other are told in different ones: in one answer
+# their lines would run together.
 RING, EDGE, FADED, OTHER_RING, OTHER_FADED = range(5)
 RINGS, FADES = (RING, OTHER_RING), (FADED, OTHER_FADED)
 ENOUGH = 0.4  # The probability from which on a line counts.

@@ -111,7 +111,7 @@ def test_with_hidden_the_stacked_notes_are_wanted_as_faded_ones():
     assert not wanted[RING].any()  # And saying otherwise is a mistake.
     assert weight[RING].all()
     for note in notes:  # There is no ring that a wrong size could move.
-        assert wanted[FADED, ring_bin(note)] > 0.9
+        assert wanted[[FADED, OTHER_FADED], ring_bin(note)].max() > 0.9
     far = round(bin_at(faded_radius(0.95)))
     assert weight[FADED, far] == 0  # The next note may be fading in.
     _, weight = answer((101, 81), notes, assumed=17, faint=False)
@@ -145,16 +145,17 @@ def test_clips_without_any_note_give_no_examples():
 
 def test_mistakes_count_what_is_missing_and_what_is_made_up():
     notes = [Note(0, 0, 0.3, 16), Note(0, 0, 0.6, 16)]
-    wanted, weight = (part[RING] for part in answer((0, 0), notes, 16))
-    odds = np.full(RADII, -8.0)
-    odds[ring_bin(notes[0])] = 4.0
-    odds[5] = 4.0
+    lines = [RING, OTHER_RING]
+    wanted, weight = (part[lines] for part in answer((0, 0), notes, 16))
+    odds = np.full((2, RADII), -8.0)
+    odds[0, ring_bin(notes[0])] = 4.0
+    odds[0, 5] = 4.0
     assert mistakes(odds, wanted, weight, 2) == (2, 1, 1)
-    assert mistakes(np.where(wanted > 0.7, 4, -8), wanted, weight, 2) == (
-        2,
-        0,
-        0,
-    )
+    right = np.where(wanted > 0.7, 4, -8)
+    assert mistakes(right, wanted, weight, 2) == (2, 0, 0)
+    assert mistakes(right[::-1], wanted, weight, 2) == (2, 0, 0)
+    twice = right.max(0, keepdims=True).repeat(2, 0)
+    assert mistakes(twice, wanted, weight, 2) == (2, 0, 2)
 
 
 class Flattening(RingNetwork):
@@ -192,6 +193,23 @@ def test_the_loss_prefers_the_right_ring():
     truth = torch.from_numpy(wanted)[None], torch.from_numpy(weight)[None]
     right = torch.from_numpy(12 * wanted - 6)[None]
     assert ring_loss(right, *truth) < ring_loss(right.roll(9), *truth) / 5
+
+
+def test_the_loss_leaves_open_which_note_is_told_where():
+    """But two notes that touch may not end up in one answer."""
+    notes = [Note(0, 0, a, 16) for a in (0.2, 0.5, 0.52)]
+    wanted, weight = answer((0, 0), notes, 16)
+    truth = torch.from_numpy(wanted)[None], torch.from_numpy(weight)[None]
+    right = torch.from_numpy(12 * wanted - 6)[None]
+    middle = round(bin_at(ring_radius(0.35)))
+    lines = [RING, OTHER_RING]
+    swapped = right.clone()
+    swapped[:, lines, middle:] = right[:, lines[::-1], middle:]
+    same = ring_loss(right, *truth).item()
+    assert ring_loss(swapped, *truth).item() == pytest.approx(same)
+    joined, both = right.clone(), right[:, lines].amax(1)
+    joined[:, RING], joined[:, OTHER_RING] = both, -6.0
+    assert ring_loss(joined, *truth) > 5 * ring_loss(right, *truth)
 
 
 def batches(first):
