@@ -74,8 +74,8 @@ def ticks(slider, now: float, style) -> list[tuple[np.ndarray, float]]:
     """The dots of a slider that are still to be collected, and how clear.
 
     Those of the first slide wait for a part of the approach time, later ones
-    come a little before the ball turns. Two recordings confirm this without
-    HD; how HD hides them again is the rule of the game, not yet measured.
+    come a little before the ball turns. Recordings confirm this, and with HD
+    that a dot has faded away by the time the ball gets there.
     """
     span = (slider.end_ms - slider.start_ms) / slider.slides
     shown = []
