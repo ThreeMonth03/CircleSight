@@ -14,6 +14,7 @@ import numpy as np
 import torch
 
 from osu_vision.evaluation import benchmark
+from osu_vision.evaluation.answers import Answers, fingerprint
 from osu_vision.evaluation.exam import (
     CASES,
     Rig,
@@ -89,6 +90,22 @@ def _print_groups(groups: list[dict]) -> None:
         )
 
 
+def _unfinished(output: Path) -> Path:
+    return output.with_name(output.name + ".unfinished")
+
+
+def _answers(args, settings: dict) -> Answers | None:
+    """Where finished games are kept, if the report is kept at all."""
+    if not args.output:
+        return None
+    models = [
+        fingerprint(path)
+        for path in (args.checkpoint, args.rings, args.player)
+    ]
+    exam = {**settings, "models": models}
+    return Answers(_unfinished(args.output), exam)
+
+
 def _exam(args) -> dict:
     rig = Rig(
         args.checkpoint,
@@ -102,8 +119,15 @@ def _exam(args) -> dict:
         overall_difficulty=args.od,
         drain_rate=args.hp,
     )
+    settings = {**asdict(rig), **_names(args), "paper": args.paper}
+    answers = _answers(args, settings)
+    cases = PAPERS[args.paper]()
+
+    def play(cases):
+        return sit(cases, rig, args.workers)
+
     results = []
-    for result in sit(PAPERS[args.paper](), rig, args.workers):
+    for result in answers.complete(cases, play) if answers else play(cases):
         results.append(result)
         print(
             f"{result['case']:32s} {100 * result['accuracy']:5.1f}%"
@@ -123,8 +147,6 @@ def _exam(args) -> dict:
         f"{'mean':32s} {100 * mean:5.1f}%  survived {survived}/{len(results)}"
         f"  dots and turns lost {lost}/{checks}"
     )
-    settings = {**asdict(rig), **_names(args)}
-    settings["paper"] = args.paper
     report = {"rig": settings, "mean_accuracy": mean, "results": results}
     if args.paper == "benchmark":
         report["groups"] = benchmark.summary(results)
@@ -203,7 +225,12 @@ def main(arguments: list[str]) -> None:
         help="Judge the exam this strictly, before mods",
     )
     parser.add_argument("--hp", type=float, default=Rig.drain_rate)
-    parser.add_argument("--output", type=Path)
+    parser.add_argument(
+        "--output",
+        type=Path,
+        help="Write the report here; an exam that was stopped goes on where "
+        "it was when it is started again in the same way",
+    )
     args = parser.parse_args(arguments)
     if args.rhythm != "off" and args.player:
         parser.error("Only the written rules can use a rhythm: add --rules")
@@ -211,3 +238,4 @@ def main(arguments: list[str]) -> None:
     if args.output:
         text = json.dumps({"gameplay": False, **report}, indent=2)
         args.output.write_text(text)
+        _unfinished(args.output).unlink(missing_ok=True)
