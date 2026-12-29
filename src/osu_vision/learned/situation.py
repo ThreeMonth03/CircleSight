@@ -9,6 +9,7 @@ from osu_vision.learned.notes import note_table
 from osu_vision.learned.remembered import Remembered
 from osu_vision.perception.pace import Pace
 from osu_vision.perception.perception import Reading
+from osu_vision.perception.rolling import Rollings
 
 USUAL_RADIUS_PX = 18.0
 RADIUS_SHARE = 0.1  # Of every new picture in the radius.
@@ -19,6 +20,7 @@ class Situation:
         self.journal = Journal(flashlight)
         self.radius = USUAL_RADIUS_PX
         self.pace = Pace()
+        self.rollings = Rollings()
         self.remembered = Remembered(flashlight)
 
     def read(
@@ -44,5 +46,6 @@ class Situation:
             stay_ms,
             reading.dots,
             self.remembered.gone(captured_ms, stay_ms),
+            self.rollings.look(captured_ms, reading.balls),
         )
         return table, self.journal.facts(view)
