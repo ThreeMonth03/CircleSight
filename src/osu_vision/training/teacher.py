@@ -37,9 +37,10 @@ TOO_EARLY_MS = 400.0  # A press does nothing to a note this far away.
 LIT_SHARE = 0.5  # Of a circle outside the light that still can be read.
 LEAST_ALPHA = 0.05
 FASTEST_SHARE = 0.5  # Of the speed that hands can have, to follow a ball.
+SPARED = 1.2  # A key goes down again only so many radii from a note to come.
 # How often the hands get one note ahead, for each picture of a fast run, for
 # how long, and what a fast run is.
-SLIP_CHANCE, SLIP_MS, SLIP_GAP_MS = 0.004, (100.0, 800.0), (30.0, 160.0)
+SLIP_CHANCE, SLIP_MS, SLIP_GAP_MS = 0.01, (100.0, 800.0), (30.0, 160.0)
 
 
 @dataclass
@@ -136,6 +137,23 @@ class Teacher(Controller):
             twin.command(float(tick))
             for tick in range(begin_ms, begin_ms + length)
         ]
+
+    def _follow_ball(self, ball, now_ms, elapsed):
+        """A key that went up goes down again, or the rest would be lost.
+
+        That happens when no plan arrives in time on a busy computer.
+        """
+        super()._follow_ball(ball, now_ms, elapsed)
+        self._holding = self._holding or self._hits_nothing(now_ms)
+
+    def _hits_nothing(self, now_ms: float) -> bool:
+        """Whether a press here and now would spoil no note."""
+        here = self.motion.position
+        return all(
+            note.due_ms - now_ms > TOO_EARLY_MS
+            or abs(complex(note.x, note.y) - here) > SPARED * self._radius
+            for note in self._queue
+        )
 
     def one_ahead(self, begin_ms: int) -> Controller | None:
         """Hands that press every note of a run when the last one is due."""

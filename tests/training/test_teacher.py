@@ -42,7 +42,14 @@ def a_stream(gap_ms, notes):
     return Game(chart, game.style, np.random.default_rng(3), False)
 
 
-def play(game, shake=None, lost=lambda _now: False, pressed=None, slips=None):
+def play(
+    game,
+    shake=None,
+    lost=lambda _now: False,
+    pressed=None,
+    slips=None,
+    delays=None,
+):
     """The teacher plays, except for the pictures that are lost.
 
     Between the two moments of `slips` its hands may get ahead.
@@ -72,7 +79,7 @@ def play(game, shake=None, lost=lambda _now: False, pressed=None, slips=None):
             pressed.update(press.at_ms for press in journal.presses)
         return plan
 
-    run(game, Delays(), np.random.default_rng(5), decide)
+    run(game, delays or Delays(), np.random.default_rng(5), decide)
     return game.report()
 
 
@@ -118,6 +125,15 @@ def test_it_goes_on_from_wherever_the_hands_got_to():
     assert (game.results[times < middle] == GREAT).all()
     assert (game.results[times > middle + 800] == GREAT).all()
     assert (game.results != GREAT).any()
+
+
+@pytest.mark.parametrize("family", ["extreme slider", "maze"])
+def test_a_key_that_went_up_on_a_slider_goes_down_again(family):
+    """Pictures come so seldom that plans run out before the next is there."""
+    seldom = Delays(fps=25, jitter_ms=14, wait_ms=40, think_ms=25)
+    report = play(a_game(family), delays=seldom)
+    assert report["miss"] == 0
+    assert report["checks_missed"] <= 0.1 * report["checks"]
 
 
 def test_it_shows_how_to_get_back_into_time_after_a_slip(monkeypatch):
