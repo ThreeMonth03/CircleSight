@@ -10,6 +10,7 @@ from osu_vision.training.lessons import (
     HIGHEST_RATE,
     MOST_AT_ONCE,
     SHORTEST_GAP_MS,
+    SLOWEST_PREEMPT_MS,
     TOP_SPEED,
     draw_mods,
     hurried,
@@ -35,7 +36,7 @@ def test_every_combination_of_mods_is_practised_and_none_most_of_the_time():
     assert len(drawn) == 2 * 3 * 3 * 2  # HD, size, speed, FL.
     assert min(drawn.values()) > 20
     hidden = sum(n for mods, n in drawn.items() if "HD" in split_mods(mods))
-    assert 0.35 < hidden / 20_000 < 0.45
+    assert 0.45 < hidden / 20_000 < 0.55
 
 
 def test_calm_charts_are_not_made_faster():
@@ -67,7 +68,7 @@ def test_own_values_do_not_fill_the_screen_with_a_stream():
 
 def test_a_chart_of_few_notes_gets_its_own_values_too():
     chart = with_own_values(a_chart(300, notes=4), np.random.default_rng(0))
-    assert 0 <= chart.approach_rate <= HIGHEST_RATE
+    assert SLOWEST_PREEMPT_MS >= chart.preempt_ms > 200
 
 
 @pytest.mark.parametrize("mods", ["", "DT"])
@@ -90,5 +91,5 @@ def test_a_rush_reaches_the_speed_that_nobody_has_mapped():
     rng = np.random.default_rng(0)
     made = [rush(rng) for _ in range(200)]
     gaps = [np.diff([o.start_ms for o in one.objects]).min() for one in made]
-    assert 15 - 0.1 < min(gaps) < 18
+    assert 10 - 0.1 < min(gaps) < 12
     assert max(gaps) > 40

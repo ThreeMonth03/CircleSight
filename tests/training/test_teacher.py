@@ -6,7 +6,12 @@ import pytest
 
 from osu_vision.control.command import Schedule
 from osu_vision.datasets.beatmap import CIRCLE, HitObject
-from osu_vision.datasets.patterns import EASY, Difficulty, practice_chart
+from osu_vision.datasets.patterns import (
+    EASY,
+    OWN_LEVEL,
+    Difficulty,
+    practice_chart,
+)
 from osu_vision.datasets.stacking import stacked
 from osu_vision.datasets.style import fit_chart, lab_style
 from osu_vision.learned.answer import APART_MS, LENGTH_MS
@@ -18,7 +23,8 @@ from osu_vision.training.teacher import Shake, Teacher, UnsteadyHands
 
 def a_game(family="mixed", flashlight=False):
     rng = np.random.default_rng(3)
-    chart = practice_chart(family, rng, 8, EASY, Difficulty(9, 4))
+    level = OWN_LEVEL.get(family, EASY)
+    chart = practice_chart(family, rng, 8, level, Difficulty(9, 4))
     style = lab_style(rng, chart)
     return Game(stacked(fit_chart(chart, style)), style, rng, flashlight)
 
@@ -62,7 +68,9 @@ def play(game, shake=None, lost=lambda _now: False, pressed=None):
     return game.report()
 
 
-@pytest.mark.parametrize("family", ["mixed", "stream", "extreme slider"])
+@pytest.mark.parametrize(
+    "family", ["mixed", "stream", "pair", "extreme slider"]
+)
 def test_it_plays_nearly_perfectly(family):
     report = play(a_game(family))
     assert report["miss"] == 0

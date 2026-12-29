@@ -22,6 +22,8 @@ from osu_vision.datasets.mods import at_speed, split_mods, with_mods
 from osu_vision.datasets.patterns import (
     EASY,
     HARD,
+    OWN_LEVEL,
+    PAIRS,
     Difficulty,
     Level,
     practice_chart,
@@ -60,24 +62,27 @@ SMOOTH_SHARE = 0.4
 BUSY_RATES = 25.0, 40.0
 SPINNER_SHARE = 0.12  # Of the games; few charts have one.
 # Each kind of mod is drawn by itself, so that every combination comes up.
-HIDDEN_CHANCE, FLASHLIGHT_CHANCE = 0.4, 0.12
+HIDDEN_CHANCE, FLASHLIGHT_CHANCE = 0.5, 0.12
 SIZES = {"": 0.45, "HR": 0.35, "EZ": 0.2}
 SPEEDS = {"": 0.45, "DT": 0.35, "HT": 0.2}
 CALM_SPEEDS = {"": 0.7, "HT": 0.3}
 # Some charts get values that no mod would give them, up to those of OD 10
-# and AR 10 with DT. EZ shows up to 16 notes at once on the busiest maps.
-OWN_VALUES_SHARE = 0.3
+# and AR 10 with DT, and down to AR 0 with HT, which shows notes for 2400 ms.
+# EZ shows up to 16 notes at once on the busiest maps.
+OWN_VALUES_SHARE = 0.4
 HIGHEST_RATE, HARSHEST = 11.0, 11.1
-MOST_AT_ONCE, SLOWEST_PREEMPT_MS = 18, 1800.0
+MOST_AT_ONCE, SLOWEST_PREEMPT_MS = 18, 2400.0
 # Only one chart in a hundred has 12 stars or more with its own values. Some
 # are hurried, up to the speed that DT can be set to and to streams as fast as
 # the fastest that people play.
 HURRIED_SHARE = 0.2
 TOP_SPEED, SHORTEST_GAP_MS = 2.0, 42.0
-# Streams that nobody has mapped, of up to 1000 BPM: a note every 15 ms.
-RUSH_SHARE = 0.05
+# Streams that nobody has mapped, of up to 1000 BPM: a note every 15 ms. Or
+# only two notes, up to 10 ms apart, which some maps do have.
+RUSH_SHARE, RUSHED_PAIRS = 0.1, 0.5
 RUSH = Level((320, 1000), (60, 180), (4, 40), (90, 200))
-RUSH_RATES = 9.5, 11.0  # Slower ones would bury each other.
+RUSH_RATES = 9.5, 11.0  # Slower streams would bury each other,
+PAIR_RATES = 5.0, 11.0  # but pairs do not.
 # Few charts of the library are slow, but people play many that are.
 SLOW_SHARE = 0.3
 SLOW_FAMILIES = {
@@ -213,17 +218,23 @@ def _generated_chart(slow: bool, rng: np.random.Generator) -> Chart:
         float(rng.uniform(*((2, 10) if any_size else (3, 5.5)))),
     )
     level = CALM if slow else EASY if rng.random() < 0.4 else HARD
+    level = OWN_LEVEL.get(family, level)
     seconds = rng.uniform(*SECONDS)
     return practice_chart(family, rng, seconds, level, difficulty)
 
 
 def rush(rng: np.random.Generator) -> Chart:
-    """Streams faster than people play them, at any speed up to the limit."""
+    """Notes that follow faster than people play them, up to the limit."""
+    family, level, rates = (
+        ("pair", PAIRS, PAIR_RATES)
+        if rng.random() < RUSHED_PAIRS
+        else ("stream", RUSH, RUSH_RATES)
+    )
     difficulty = Difficulty(
-        float(rng.uniform(*RUSH_RATES)), float(rng.uniform(3, 5.5))
+        float(rng.uniform(*rates)), float(rng.uniform(3, 5.5))
     )
     seconds = rng.uniform(*SECONDS)
-    return practice_chart("stream", rng, seconds, RUSH, difficulty)
+    return practice_chart(family, rng, seconds, level, difficulty)
 
 
 def draw_mods(rng: np.random.Generator, calm: bool = False) -> str:
