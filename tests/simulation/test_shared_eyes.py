@@ -12,10 +12,15 @@ from osu_vision.perception.ring_network import (
     save_rings,
 )
 from osu_vision.perception.rings import ANGLES, RADII
-from osu_vision.simulation.shared_eyes import MOST_SPOTS, SharedEyes, take_seat
+from osu_vision.simulation.shared_eyes import (
+    MOST_SPOTS,
+    SharedEyes,
+    take_seat,
+)
 from osu_vision.workers import worker_pool
 
 ALONE_PX = 1e-4  # Batches round differently.
+SOON_S = 60
 _eyes = None
 
 
@@ -42,6 +47,23 @@ def networks(tmp_path):
     save_detector(tmp_path / "a.pt", ObjectDetector(Shape(widths=(8, 8, 8))))
     save_rings(tmp_path / "b.pt", RingNetwork())
     return tmp_path / "a.pt", tmp_path / "b.pt"
+
+
+@pytest.mark.filterwarnings(
+    "ignore::pytest.PytestUnhandledThreadExceptionWarning"  # On purpose.
+)
+def test_games_notice_at_once_that_the_card_stopped(networks, monkeypatch):
+    def broken(*_):
+        raise RuntimeError("out of memory")
+
+    monkeypatch.setattr(SharedEyes, "_look", broken)
+    with (
+        SharedEyes(*networks, "cpu", 2) as shared,
+        worker_pool(2, _sit_down, shared.invitation) as pool,
+    ):
+        for seed in (0, 1):  # One waits for its answer, one asks later.
+            with pytest.raises(ConnectionError):
+                pool.submit(_ask, seed).result(timeout=SOON_S)
 
 
 def test_every_game_gets_its_own_answers(networks):
