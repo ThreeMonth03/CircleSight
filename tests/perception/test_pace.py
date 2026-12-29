@@ -37,6 +37,27 @@ def test_the_ring_of_the_first_note_counts_more_than_all_that_fade():
     assert pace.ms == pytest.approx(600.0, rel=0.06)
 
 
+def test_notes_that_fade_too_fast_are_not_another_map():
+    """In a real FREEDOM DiVE with HDHRDT they seemed to stay 16 % shorter."""
+    pace = Pace()
+    then = watch(pace, 309.0, 1)
+    watch(pace, 260.0, 40, then, hidden=True)
+    assert pace.ms == pytest.approx(309.0, rel=0.02)
+
+
+def test_a_ring_amid_notes_that_fade_is_a_misreading():
+    """In a real Nhelv with HDHR one note passed for having its ring."""
+    pace = Pace()
+    then = watch(pace, 450.0, 1)
+    then = watch(pace, 420.0, 20, then, hidden=True)
+    then = watch(pace, 395.0, 1, then)
+    assert pace.ms == pytest.approx(450.0, rel=0.02)
+    # The first ring of the next map, after a while in the menu.
+    watch(pace, 500.0, 1, then + 5000)
+    watch(pace, 480.0, 20, then + 6000, hidden=True)
+    assert pace.ms == pytest.approx(500.0, rel=0.02)
+
+
 def test_notes_that_hide_each_other_do_not_count():
     pace = Pace()
     for now in np.arange(0, 2000, 16.0):
