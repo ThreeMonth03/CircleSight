@@ -35,9 +35,7 @@ def easy_way(
     stops = np.unique([0, *checks, len(ball) - 1])
     slack = np.full(len(ball), BETWEEN * radius)
     slack[stops] = AT_A_CHECK * radius
-    straight = np.interp(steps, stops, ball[stops].real) + 1j * np.interp(
-        steps, stops, ball[stops].imag
-    )
+    straight = np.interp(steps, stops, ball[stops])
     way = _tightened(straight, ball, slack)
     too_fast = np.abs(np.diff(way)) > fastest_px
     for first, last in zip(stops[:-1], stops[1:], strict=True):
