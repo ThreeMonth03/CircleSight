@@ -13,7 +13,12 @@ import numpy as np
 
 from osu_vision.control.command import Schedule
 from osu_vision.control.echo import Lead
-from osu_vision.learned.answer import carry_out, go_round, press_ms
+from osu_vision.learned.answer import (
+    beside_the_middle,
+    carry_out,
+    go_round,
+    press_ms,
+)
 from osu_vision.learned.journal import Pressed
 from osu_vision.learned.mind import Thinker
 from osu_vision.learned.situation import Situation
@@ -80,6 +85,8 @@ class LearnedPilot:
         ):
             commands = go_round(begin, journal)
         else:
+            if not reading.heads and not reading.balls:
+                answer = beside_the_middle(answer, journal.position)
             commands = carry_out(answer, captured_ms, begin, journal)
         plan = Schedule(begin, commands)
         journal.promise(plan)
