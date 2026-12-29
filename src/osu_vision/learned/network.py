@@ -92,6 +92,21 @@ def _attend(query: Tensor, key: Tensor, value: Tensor, memory: Memory):
     return weights[..., :seats] @ values + weights[..., seats:] @ value
 
 
+def _seated(taken: Tensor) -> tuple[Tensor, Tensor]:
+    """The seats of each game that are taken, in order, then empty ones.
+
+    As many for each game as the fullest has; and whether each is taken.
+    """
+    most = int(taken.sum(1).max())
+    rows = taken.int().argsort(dim=1, descending=True, stable=True)[:, :most]
+    return rows, taken.gather(1, rows)
+
+
+def _pick(x: Tensor, rows: Tensor) -> Tensor:
+    """These rows [B, N] of `x` [B, seats, width]."""
+    return x.gather(1, rows[..., None].expand(-1, -1, x.shape[-1]))
+
+
 class _RMSNorm(nn.Module):
     """As in PyTorch, whose own cannot be exported."""
 
@@ -241,21 +256,30 @@ class PlayerNetwork(nn.Module):
         `times` [B, T] in ms count from the first picture of each game.
         """
         x, taken, places = self.embed(table, own)
-        batch, pictures = times.shape
-        when = times[..., None].expand(-1, -1, SEATS).flatten(1)
-        places = places.flatten(1, 2)
+        seats = x.shape[2]
+        when = times[..., None].expand(-1, -1, seats).flatten(1)
+        number = torch.arange(when.shape[1], device=x.device) // seats
+        # Most seats are empty. Leave out as many as every game can spare.
+        rows, there = _seated(taken.flatten(1))
+        x, places = (_pick(part.flatten(1, 2), rows) for part in (x, places))
+        when, number = when.gather(1, rows), number[rows]
         turns = turns_at(when, places[..., 0], places[..., 1])
-        number = torch.arange(pictures, device=x.device)
-        number = number.repeat_interleave(SEATS)
-        mask = (number <= number[:, None]) & taken.flatten(1)[:, None]
+        mask = (number[:, None] <= number[:, :, None]) & there[:, None]
         mask = mask & (
             when[:, :, None] - when[:, None] <= self.shape.longest_ms
         )
-        mask = mask | torch.eye(len(number), dtype=torch.bool, device=x.device)
-        x = x.flatten(1, 2)
+        mask = mask | torch.eye(
+            rows.shape[1], dtype=torch.bool, device=x.device
+        )
         for block in self.blocks:
             x, _, _ = block(x, turns, mask[:, None])
-        return self.answer(x.view(batch, pictures, SEATS, -1)[:, :, 0])
+        # The player is the first of every picture, and always there.
+        own_rows = torch.arange(times.shape[1], device=x.device) * seats
+        first = torch.searchsorted(
+            rows.masked_fill(~there, when.shape[1] * seats),
+            own_rows.expand(len(rows), -1).contiguous(),
+        )
+        return self.answer(_pick(x, first))
 
 
 class Step(nn.Module):
