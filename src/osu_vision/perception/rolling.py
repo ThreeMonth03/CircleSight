@@ -47,17 +47,14 @@ class _Rolling:
     def seen_ms(self) -> float:
         return self.passed[-1][0]
 
-    def gap(self, ball: Detection, now_ms: float) -> float:
-        """How far from the expected place this is, or infinity: too far."""
+    def expected(self, now_ms: float) -> tuple[complex, float]:
+        """Where it must be by now, and how far from there it may be."""
         before_ms, spot = self.passed[-1]
         elapsed, speed = now_ms - before_ms, self.speed()
-        away = complex(ball.x, ball.y) - spot
         if speed is None or self.way is None:
-            gap, most = abs(away), CLOSE_PX + FASTEST_PX_MS * elapsed
-        else:
-            went = speed * elapsed
-            gap, most = abs(away - _along(self.way, went)), CLOSE_PX + went / 2
-        return gap if gap < most else np.inf
+            return spot, CLOSE_PX + FASTEST_PX_MS * elapsed
+        went = speed * elapsed
+        return spot + _along(self.way, went), CLOSE_PX + went / 2
 
     def look(self, ball: Detection, now_ms: float) -> None:
         spot = complex(ball.x, ball.y)
@@ -143,15 +140,18 @@ class Rollings:
         self._balls = [
             known for known in self._balls if now_ms - known.seen_ms < LOST_MS
         ]
-        pairs = sorted(
-            (known.gap(ball, now_ms), number, place)
-            for number, known in enumerate(self._balls)
-            for place, ball in enumerate(balls)
-        )
+        pairs = []
+        for number, known in enumerate(self._balls):
+            spot, most = known.expected(now_ms)
+            gaps = [abs(complex(ball.x, ball.y) - spot) for ball in balls]
+            pairs += [
+                (gap, number, place)
+                for place, gap in enumerate(gaps)
+                if gap < most
+            ]
         found: dict[int, int] = {}
-        for gap, number, place in pairs:
-            taken = number in found.values() or place in found
-            if np.isfinite(gap) and not taken:
+        for _, number, place in sorted(pairs):
+            if number not in found.values() and place not in found:
                 found[place] = number
         left = []
         for place, ball in enumerate(balls):
