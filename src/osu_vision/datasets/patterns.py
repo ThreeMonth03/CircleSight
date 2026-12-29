@@ -42,6 +42,9 @@ CROWD, CROWD_SHARE = (9, 21), 0.25  # Sometimes there are far more.
 END_TOGETHER = 0.4
 # From one head to the next: no farther than a fast hand gets in that time.
 CROWDED_PX, REACHED_PX_MS = (30.0, 280.0), 1.6
+# A blanket: how many sliders lie side by side and how close, and how many
+# notes come below them.
+LAYERS, SIDE_BY_SIDE_PX, BELOW = (2, 8), (12.0, 60.0), (4, 17)
 # Dots of several sliders come on the same beat, and only one can be had.
 WITHOUT_DOTS = 0.7
 
@@ -363,6 +366,45 @@ def overlapping_sliders(w: Writer) -> None:
     w.wait(w.rng.choice([0.5, 1.0]))
 
 
+def blanket(w: Writer) -> None:
+    """Long sliders side by side, and notes that lie below them.
+
+    What comes later is drawn below, so that only the approach circles of
+    these notes can be seen.
+    """
+    first_ms, apart = w.now, float(w.rng.choice(BEGIN_APART[:2]))
+    step, length = w.room(float(w.rng.uniform(180, 420)))
+    side = np.array([-step[1], step[0]]) * w.rng.uniform(*SIDE_BY_SIDE_PX)
+    if ((w.spot - FIELD / 2) * side).sum() > 0:
+        side = -side  # Towards the middle, where there is room.
+    layers, below = w.rng.integers(*LAYERS), w.rng.integers(*BELOW)
+    lasts = float((layers + below) * apart + w.rng.uniform(0, 2))
+    corner = w.spot
+    for number in range(layers):
+        w.now = first_ms + number * apart * w.beat_ms
+        w.spot = np.clip(corner + number * side, 0, FIELD)
+        w.bent(step, lasts - number * apart, length, 1, 0.0, np.inf)
+    end_ms = w.now
+    w.spot = corner + step * length * w.rng.uniform(0, 1)
+    farthest = REACHED_PX_MS * apart * w.beat_ms
+    for number in range(layers, layers + below):
+        # Anywhere below, but not too far from the last one.
+        goal = corner + step * length * w.rng.uniform(0, 1)
+        goal = goal + side * w.rng.uniform(0, layers - 1)
+        away = goal - w.spot
+        share = min(1.0, farthest / max(1.0, float(np.hypot(*away))))
+        w.spot = head = np.clip(w.spot + away * share, 0, FIELD)
+        w.now = first_ms + number * apart * w.beat_ms
+        if w.rng.random() < 0.5:
+            w.circle()
+        else:
+            way, run = w.room(float(w.rng.uniform(30, 300)))
+            w.bent(way, w.rng.uniform(0.25, 3), run, 1, 0.0, np.inf)
+        end_ms, w.spot = max(end_ms, w.now), head
+    w.now = end_ms
+    w.wait(w.rng.choice([0.5, 1.0]))
+
+
 def _wandering(w: Writer, length: float, apart: float) -> np.ndarray:
     """Corners of a way that turns at right angles and may cross itself."""
     low, high = np.full(2, MARGIN), FIELD - MARGIN
@@ -463,7 +505,7 @@ FAMILIES: dict[str, dict[Phrase, float]] = {
     "slider": {long_sliders: 0.65, kick_sliders: 0.2, buzz_slider: 0.15},
     "extreme slider": {extreme_sliders: 0.85, jumps: 0.15},
     "maze": {maze_slider: 0.6, jumps: 0.4},
-    "overlap": {overlapping_sliders: 0.8, jumps: 0.2},
+    "overlap": {overlapping_sliders: 0.5, blanket: 0.35, jumps: 0.15},
     "mixed": {
         jumps: 0.22,
         stream: 0.12,

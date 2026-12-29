@@ -15,6 +15,7 @@ from osu_vision.datasets.clips import sample_clips
 from osu_vision.datasets.patterns import (
     FAMILIES,
     HARD,
+    blanket,
     practice_chart,
     with_dots,
     with_doubles,
@@ -108,7 +109,23 @@ def test_overlapping_sliders_run_together_and_stay_on_the_field():
     starts = [o.start_ms for o in chart.objects]
     assert starts == sorted(starts)
     paths = np.concatenate([o.path for o in sliders])
-    assert (paths > -40).all() and (paths < (552, 424)).all()
+    # A few of a blanket stick out a little, as they do in real maps.
+    assert (paths > -64).all() and (paths < (576, 448)).all()
+
+
+def test_notes_come_below_a_blanket_of_long_sliders(monkeypatch):
+    """Their heads lie on the bodies of sliders that began before."""
+    monkeypatch.setitem(FAMILIES, "overlap", {blanket: 1.0})
+    chart = practice_chart("overlap", np.random.default_rng(3), 60)
+    covered = []
+    for number, note in enumerate(chart.objects):
+        above = [
+            np.hypot(*(o.path - (note.x, note.y)).T).min()
+            for o in chart.objects[:number]
+            if o.kind == SLIDER and o.end_ms > note.start_ms
+        ]
+        covered.append(min(above, default=np.inf) < 25)
+    assert np.mean(covered) > 0.5
 
 
 def test_some_practised_charts_do_not_shift_their_stacks():
