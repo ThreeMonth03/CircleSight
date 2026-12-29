@@ -299,11 +299,11 @@ _ONCE_EMPTY = notes.LEFT - notes.APPROACH + 2 * len(WAVES_APPROACH)
 
 
 def _widened(weights: dict[str, Tensor]) -> dict[str, Tensor]:
-    """A player from before notes had a light and a time left ignores them."""
+    """A player ignores what notes did not tell yet when it was trained."""
     for name, inputs in (("note", NOTE_INPUTS), ("own", OWN_INPUTS)):
         weight = weights[f"{name}.0.weight"]
         missing = inputs - weight.shape[1]
-        if missing and name == "note":
+        if missing > notes.FACTS - notes.DOTS.start and name == "note":
             empty = slice(_ONCE_EMPTY, _ONCE_EMPTY + 2 * len(WAVES_LEFT_MS))
             weight[:, empty] = 0
         weights[f"{name}.0.weight"] = F.pad(weight, (0, missing))

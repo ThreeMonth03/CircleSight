@@ -1,8 +1,11 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 from osu_vision.datasets import effects, verdicts
-from osu_vision.datasets.beatmap import SLIDER, HitObject
+from osu_vision.datasets.beatmap import SLIDER, Chart, HitObject
+from osu_vision.datasets.style import lab_style
 from osu_vision.frame import HEIGHT, WIDTH
 
 SPOT, RADIUS = (100.0, 90.0), 18.0
@@ -34,13 +37,38 @@ def test_only_a_cross_sinks():
     )
 
 
-def test_dots_wait_to_be_collected():
+def a_style(**more):
+    chart = Chart("t", 4, 9, 8, [])  # Notes show 600 ms before they are due.
+    return replace(lab_style(np.random.default_rng(0), chart), **more)
+
+
+def test_dots_fade_in_before_the_ball_gets_there():
     path = np.linspace((0.0, 0.0), (200.0, 0.0), 51)
     slider = HitObject(
         SLIDER, 0, 0, 0.0, 1200.0, path=path, slides=2, dots_ms=(250, 500, 700)
     )
-    assert len(effects.ticks(slider, -50.0)) == 2
-    assert len(effects.ticks(slider, 300.0)) == 1
-    # Those of the way back only show once the ball turned.
-    assert effects.ticks(slider, 550.0) == []
-    assert len(effects.ticks(slider, 650.0)) == 1
+
+    def seen(now, **more):
+        found = effects.ticks(slider, now, a_style(**more))
+        return {round(float(spot[0])): alpha for spot, alpha in found}
+
+    assert seen(-300.0) == {}  # The body shows by then.
+    assert seen(-200.0) == {84: pytest.approx(71 / 150)}
+    assert seen(50.0) == {84: 1.0, 168: 1.0}
+    # Those of the way back show shortly before the ball turns.
+    assert seen(440.0).keys() == {168}
+    assert seen(550.0) == {168: pytest.approx(2 / 3)}
+    assert seen(700.0) == {}
+    hidden = seen(200.0, hidden=True)
+    assert 0 < hidden[84] < 0.2 < hidden[168] < 1
+
+
+def test_dots_fade_as_much_faster_as_the_song_runs():
+    path = np.linspace((0.0, 0.0), (200.0, 0.0), 51)
+    slider = HitObject(SLIDER, 0, 0, 0.0, 600.0, path=path, dots_ms=(300,))
+    faster = replace(slider, end_ms=400.0, dots_ms=(200,))
+    usual, fast = a_style(), a_style(rate=1.5, preempt=400.0)
+    for moment in (-240.0, -180.0, -90.0):
+        ((_, one),) = effects.ticks(slider, moment, usual)
+        ((_, other),) = effects.ticks(faster, moment / 1.5, fast)
+        assert one == pytest.approx(other)

@@ -70,7 +70,7 @@ def play(game, shake=None, lost=lambda _now: False, pressed=None):
 
 
 @pytest.mark.parametrize(
-    "family", ["mixed", "stream", "pair", "extreme slider"]
+    "family", ["mixed", "stream", "pair", "extreme slider", "maze"]
 )
 def test_it_plays_nearly_perfectly(family):
     report = play(a_game(family))

@@ -34,5 +34,5 @@ class Situation:
         view = View(
             captured_ms, begin_ms, reading.spinning, self.radius, stay_ms
         )
-        table = note_table(reading.heads, reading.balls, stay_ms)
+        table = note_table(reading.heads, reading.balls, stay_ms, reading.dots)
         return table, self.journal.facts(view)

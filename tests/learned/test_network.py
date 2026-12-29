@@ -138,6 +138,18 @@ def test_an_older_player_does_not_mind_what_it_was_never_told(tmp_path):
         assert np.allclose(one.press, other.press)
 
 
+def test_a_player_from_before_the_dots_keeps_the_time_that_is_left(tmp_path):
+    path = a_player(tmp_path)
+    stored = torch.load(path, weights_only=True)
+    weight = stored["model"]["note.0.weight"]
+    fewer = weight[:, : notes.DOTS.start - notes.FACTS].clone()
+    stored["model"]["note.0.weight"] = fewer
+    torch.save(stored, path)
+    kept = load_player(path, "cpu").get_parameter("note.0.weight")
+    assert torch.equal(kept[:, : fewer.shape[1]], fewer)
+    assert not kept[:, fewer.shape[1] :].any()
+
+
 def test_a_player_that_is_to_tell_more_presses_keeps_what_it_knows(tmp_path):
     before = load_player(a_player(tmp_path), "cpu")
     after = telling(before, before.shape.noted + 3)

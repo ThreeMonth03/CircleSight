@@ -7,6 +7,7 @@ also shows how to recover from a mistake.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from math import inf
@@ -16,6 +17,7 @@ import numpy as np
 from osu_vision.control.ball import Ball
 from osu_vision.control.command import Command
 from osu_vision.control.controller import Controller, Press, Timing
+from osu_vision.control.motion import MotionLimits
 from osu_vision.datasets.beatmap import SLIDER, SPINNER, HitObject
 from osu_vision.datasets.style import Style
 from osu_vision.learned.answer import APART_MS
@@ -23,6 +25,7 @@ from osu_vision.learned.journal import Journal, Pressed
 from osu_vision.perception.tracker import Track
 from osu_vision.simulation.game import WAITING, Game
 from osu_vision.simulation.session import CLOCK_MS, Moment
+from osu_vision.training.route import STEP_MS, easy_way
 
 # A late press is better than none. When several are overdue, they come no
 # closer to each other than the player can carry them out.
@@ -33,6 +36,7 @@ OVERDUE_MS = 100.0  # From then on a note is lost.
 TOO_EARLY_MS = 400.0  # A press does nothing to a note this far away.
 LIT_SHARE = 0.5  # Of a circle outside the light that still can be read.
 LEAST_ALPHA = 0.05
+FASTEST_SHARE = 0.5  # Of the speed that hands can have, to follow a ball.
 
 
 @dataclass
@@ -43,41 +47,38 @@ class _Note(Track):
 
 
 class _KnownBall(Ball):
-    """A slider of the chart in place of one that was seen."""
+    """A slider of the chart in place of one that was seen.
 
-    def __init__(self, slider: HitObject, style: Style):
-        corners = slider.path
-        if corners is None:
-            corners = np.array([[slider.x, slider.y]] * 2)
-        points = style.to_pixels(corners)
-        self._points = points[:, 0].astype(float) + 1j * points[:, 1]
-        super().__init__(slider.start_ms + CLOCK_MS, complex(self._points[0]))
-        self._end_ms = slider.end_ms + CLOCK_MS
-        self._lasts_ms = max(1.0, slider.end_ms - slider.start_ms)
-        self._slides = slider.slides
-        length = float(np.abs(np.diff(self._points)).sum())
-        self._speed = length * slider.slides / self._lasts_ms
+    It does not say where the ball is, but where the cursor should be.
+    """
+
+    def __init__(self, slider: HitObject, style: Style, radius: float):
+        start = complex(*style.to_pixels((slider.x, slider.y)))
+        super().__init__(slider.start_ms + CLOCK_MS, start)
+        lasts_ms = max(1.0, slider.end_ms - slider.start_ms)
+        steps = max(1, math.ceil(lasts_ms / STEP_MS))
+        # Every check lies on a step, or the ball would be elsewhere there.
+        times = np.linspace(slider.start_ms, slider.end_ms, steps + 1)
+        times = np.union1d(times, slider.checks_ms)
+        places = np.array([slider.position_at(at) for at in times])
+        points = np.asarray(style.to_pixels(places), np.float64)
+        self._times = times + CLOCK_MS
+        self._way = easy_way(
+            points[:, 0] + 1j * points[:, 1],
+            np.searchsorted(times, slider.checks_ms).tolist(),
+            radius,
+            FASTEST_SHARE * MotionLimits().speed_px_ms * STEP_MS,
+        )
         self.visible = True
-        self.seen_ms = self._end_ms - HANDS.ball_return_ms
-
-    @property
-    def speed(self) -> float:
-        return self._speed
+        self.seen_ms = self.end_ms - HANDS.ball_return_ms
 
     @property
     def end_ms(self) -> float:
-        return self._end_ms
+        return float(self._times[-1])
 
     def at(self, moment_ms: float, trailing: float = 0.0) -> complex:
-        moment_ms -= trailing / max(self._speed, 0.02)
-        share = (moment_ms - self.start_ms) / self._lasts_ms
-        slid = min(max(share, 0.0), 1.0) * self._slides
-        turns = min(int(slid), self._slides - 1)
-        along = slid - turns if turns % 2 == 0 else 1 - (slid - turns)
-        at = along * (len(self._points) - 1)
-        first = min(int(at), len(self._points) - 2)
-        step = self._points[first + 1] - self._points[first]
-        return complex(self._points[first] + step * (at - first))
+        """The way is a lazy one already, so nothing trails behind it."""
+        return complex(np.interp(moment_ms, self._times, self._way))
 
 
 class Teacher(Controller):
@@ -91,6 +92,7 @@ class Teacher(Controller):
         self._lit: set[int] | None = set() if flashlight else None
         style, radius = game.style, game.chart.radius * game.style.scale
         self._radius = radius
+        self._known: dict[int, _KnownBall] = {}  # Followed before.
         self._notes = {}
         for index, obj in enumerate(game.chart.objects):
             if obj.kind == SPINNER:
@@ -199,7 +201,10 @@ class Teacher(Controller):
         self._ball = None
         if track.is_slider and isinstance(track, _Note):
             slider = self._game.chart.objects[track.index]
-            self._ball = _KnownBall(slider, self._game.style)
+            self._ball = self._known.setdefault(
+                track.index,
+                _KnownBall(slider, self._game.style, self._radius),
+            )
 
 
 @dataclass(frozen=True)

@@ -14,10 +14,13 @@ from osu_vision.frame import (
     BALL,
     BODY,
     CHANNELS,
+    DOT,
+    DOT_ROW,
     HEAD,
     HEIGHT,
     HIDDEN,
     IS_SLIDER,
+    JUDGED,
     MAPS,
     OFFSET_X,
     OFFSET_Y,
@@ -39,6 +42,7 @@ CROWD_WEIGHT = 4  # Few notes are stacked, and they are the hard ones.
 # each other there, and the network would take three notes for two.
 PEAK, NARROWEST, OF_THE_GAP = 1.4, 0.7, 0.4
 STREAM_CELLS, STREAM_WEIGHT = 5, 2
+DOT_PEAK = 0.9  # Dots are small, and those of slow sliders lie close.
 ROWS, COLUMNS = HEIGHT // STRIDE, WIDTH // STRIDE
 # The cells around a point on a slider, the closest last.
 BODY_CELLS = 1.5
@@ -73,6 +77,15 @@ def _importance(gap_px: float) -> int:
 LIGHT_ENDS = 1.18, 1.28, 1.4
 
 
+def _apart(point: np.ndarray, path: np.ndarray) -> float:
+    """How far a point is from a line through some others."""
+    starts = path if len(path) == 1 else path[:-1]
+    ways = np.vstack([path[1:], path[-1:]])[: len(starts)] - starts
+    lengths = np.maximum((ways**2).sum(1), 1e-9)
+    along = np.clip(((point - starts) * ways).sum(1) / lengths, 0, 1)
+    return float(np.hypot(*(starts + along[:, None] * ways - point).T).min())
+
+
 class WayAhead(NamedTuple):
     """Where a slider ball goes from here: see `frame.WAY`."""
 
@@ -84,10 +97,12 @@ class Labels:
     """Target channels, and weights of the heatmaps, 0 for "do not judge"."""
 
     def __init__(self, radius: float = 0.0):
+        self._radius = radius
         self._size = radius / SIZE_UNIT_PX  # All notes share one.
+        self._dots: list[tuple[tuple[int, int], np.ndarray]] = []
         self._heads: list[tuple[np.ndarray, np.ndarray]] = []
         self.target = np.zeros((CHANNELS, ROWS, COLUMNS), np.float32)
-        self.weight = np.ones((MAPS.stop, ROWS, COLUMNS), np.float32)
+        self.weight = np.ones((JUDGED, ROWS, COLUMNS), np.float32)
 
     def _cell(self, point) -> tuple[int, int] | None:
         """Row and column of a frame position, or None off-screen."""
@@ -195,6 +210,24 @@ class Labels:
         elif cell:
             self.weight[ARROW][_around(cell, 3)] = 0
 
+    def dot(self, point, clear: bool):
+        """What the ball of a slider has still to collect on its way."""
+        cell = self._cell(point)
+        if cell is None:
+            return
+        self._dots.append((cell, np.asarray(point, np.float64)))
+        if clear:
+            self._peak(DOT, cell, DOT_PEAK)
+        else:
+            self.weight[DOT_ROW][_around(cell, 3)] = 0
+
+    def cover(self, points):
+        """Do not ask for dots that lie below a note or slider along here."""
+        path = np.asarray(points, np.float64).reshape(-1, 2)
+        for cell, dot in self._dots:
+            if _apart(dot, path) < self._radius:
+                self.weight[DOT_ROW][_around(cell, 2)] = 0
+
     def body(self, points, clear: bool):
         """The visible part of a slider, as many points along its middle.
 
@@ -231,6 +264,7 @@ class Labels:
         across = _XX * STRIDE + 1 - centre[0]
         apart = np.hypot(across, _YY * STRIDE + 1 - centre[1]) / radius
         self.target[MAPS, apart > LIGHT_ENDS[1]] = 0
+        self.target[DOT, apart > LIGHT_ENDS[1]] = 0
         faint = (apart > LIGHT_ENDS[0]) & (apart < LIGHT_ENDS[2])
         self.weight[:, faint] = 0
 

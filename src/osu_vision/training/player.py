@@ -150,8 +150,8 @@ def mirror(part: Arrays, axis: int) -> None:
     for rows, place in ((table, notes.PLACE), (own, journal.PLACE)):
         column = place.start + axis
         rows[..., column] = farthest - rows[..., column]
-    ways = notes.WAY_POINTS
-    table[..., ways.start + axis : ways.stop : 2] *= -1
+    for ways in (notes.WAY_POINTS, notes.DOTS):
+        table[..., ways.start + axis : ways.stop : 2] *= -1
     own[..., journal.VELOCITY.start + axis] *= -1
     own[..., journal.BACK.start + axis : journal.BACK.stop : 2] *= -1
     off = journal.FIRST_PRESS + 1 + axis

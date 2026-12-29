@@ -250,9 +250,9 @@ class Painter:
         if len(pixels) == 1:  # A line needs two points to be drawn.
             pixels = np.repeat(pixels, 2, axis=0)
         self._body(shown, pixels, alpha)
-        for tick in effects.ticks(shown.obj, self.now):
-            spot = self.style.to_pixels(tick)
-            drawing.ring(self.image, spot, 1.6, (230,) * 3, -1, alpha)
+        for dot, clear in effects.ticks(shown.obj, self.now, self.style):
+            spot = self.style.to_pixels(dot)
+            drawing.ring(self.image, spot, 1.6, (230,) * 3, -1, clear)
         for end in _visible_arrows(shown.obj, self.now, self.style):
             self._reverse_arrow(pixels if end else pixels[::-1], alpha)
 
@@ -373,6 +373,7 @@ def label_moment(
         if obj.kind == SLIDER and obj.start_ms < now < obj.end_ms:
             spot = style.to_pixels(obj.position_at(now))
             labels.ball(spot, _way_ahead(obj, now, style))
+            labels.cover([spot])
     _label_heads(labels, heads, now, style)
     return labels
 
@@ -397,7 +398,10 @@ def _label_bodies(labels: Labels, near, now, style: Style, play) -> None:
         path = _visible_path(slider, now, style)
         if len(path) < 2:
             continue
+        labels.cover(path)
         labels.body(path, clear)
+        for dot, shows in effects.ticks(slider, now, style):
+            labels.dot(style.to_pixels(dot), shows >= VISIBLE_ALPHA)
         for end in _visible_arrows(slider, now, style):
             labels.arrow(path[end], clear)
 
@@ -418,4 +422,5 @@ def _label_heads(labels: Labels, heads, now, style: Style) -> None:
             labels.ignore_head(point)
     for head in clear:
         labels.head(*head)
+        labels.cover([head[0]])
     labels.draw_heads()

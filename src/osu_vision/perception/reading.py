@@ -12,6 +12,7 @@ import numpy as np
 from osu_vision.frame import (
     APPROACH,
     BALL,
+    DOT,
     DOUBT,
     HEAD,
     HIDDEN,
@@ -28,7 +29,7 @@ from osu_vision.frame import (
 from osu_vision.perception.tracing import trace
 
 # More than dense AR0 scenes ever show; bounds the work on odd screens.
-MOST_PEAKS = 32
+MOST_PEAKS, MOST_DOTS = 32, 64
 GUESSED_PX = WAY_PX[2]  # Guesses are good up to here.
 MOST_ASIDE = -10.0, 10.0  # In cells; notes of a stack move aside.
 # Approach values at which a finished network knows its typical error.
@@ -94,13 +95,13 @@ def unbiased(reading: float, table: np.ndarray) -> float:
 
 
 def _peaks(
-    logits: np.ndarray, threshold: float
+    logits: np.ndarray, threshold: float, most: int = MOST_PEAKS
 ) -> list[tuple[int, int, float]]:
     highest = cv2.dilate(logits, np.ones((3, 3), np.uint8))
     enough = np.log(threshold / (1 - threshold))
     rows, columns = np.nonzero((logits >= highest) & (logits > enough))
     values = logits[rows, columns]
-    best = np.argsort(-values)[:MOST_PEAKS]
+    best = np.argsort(-values)[:most]
     return [
         (int(rows[i]), int(columns[i]), float(1 / (1 + np.exp(-values[i]))))
         for i in best
@@ -124,7 +125,7 @@ def decode(
     threshold: float = 0.4,
     approach_bias: np.ndarray | None = None,
 ):
-    """Turn one network output into heads, balls and a spinner flag."""
+    """Turn one network output into heads, balls, a spinner flag and dots."""
     stride = WIDTH / output.shape[-1]
 
     def approach_of(cell) -> float:
@@ -155,4 +156,12 @@ def decode(
             )
         return found
 
-    return build(HEAD), build(BALL), bool(_peaks(output[SPIN], 0.5))
+    # Older networks tell no dots.
+    peaks = (
+        _peaks(output[DOT], threshold, MOST_DOTS) if len(output) > DOT else []
+    )
+    dots = [
+        complex(column + 0.5, row + 0.5) * stride for row, column, _ in peaks
+    ]
+    spinning = bool(_peaks(output[SPIN], 0.5))
+    return build(HEAD), build(BALL), spinning, dots
