@@ -17,11 +17,13 @@ from osu_vision.perception.rings import (
     OTHER_RING,
     RADII,
     RING,
+    SAME_RING,
     RingEye,
     bin_at,
     faded_radius,
     lights,
     listed,
+    listed_in_both,
     radius_at,
     unroll,
 )
@@ -168,6 +170,20 @@ def test_two_notes_that_are_due_almost_together_stay_two(heads):
     found = reread(asked, ring_image(), TightPair())
     readings = sorted(note.approach for note in found)
     assert readings == pytest.approx([0.40, 0.42], abs=0.01)
+
+
+@pytest.mark.parametrize(
+    ("chances", "notes"),
+    [((0.3, 0.3), 1), ((0.55, 0.45), 1), ((0.9, 0.8), 2), ((0.3, 0), 0)],
+)
+def test_a_line_in_both_answers_is_as_sure_as_both_together(chances, notes):
+    """It is one note then, but two when each answer is sure by itself."""
+    odds = np.full((2, RADII), -9.0)
+    for line, place, chance in zip(odds, (40, 41), chances, strict=True):
+        line[place] = np.log((chance + 1e-4) / (1 - chance))
+    found = listed_in_both(odds, SAME_RING + 1e-6)
+    assert len(found) == notes
+    assert all(radius_at(40) <= radius <= radius_at(41) for radius, _ in found)
 
 
 def test_an_older_network_tells_what_it_told_before(tmp_path):

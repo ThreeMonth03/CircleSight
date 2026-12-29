@@ -18,6 +18,7 @@ from osu_vision.perception.rings import (
     OTHER_RING,
     RADII,
     RING,
+    SAME_RING,
     RingEye,
     bin_at,
     faded_radius,
@@ -150,12 +151,12 @@ def test_mistakes_count_what_is_missing_and_what_is_made_up():
     odds = np.full((2, RADII), -8.0)
     odds[0, ring_bin(notes[0])] = 4.0
     odds[0, 5] = 4.0
-    assert mistakes(odds, wanted, weight, 2) == (2, 1, 1)
+    assert mistakes(odds, wanted, weight, 2, SAME_RING) == (2, 1, 1)
     right = np.where(wanted > 0.7, 4, -8)
-    assert mistakes(right, wanted, weight, 2) == (2, 0, 0)
-    assert mistakes(right[::-1], wanted, weight, 2) == (2, 0, 0)
+    assert mistakes(right, wanted, weight, 2, SAME_RING) == (2, 0, 0)
+    assert mistakes(right[::-1], wanted, weight, 2, SAME_RING) == (2, 0, 0)
     twice = right.max(0, keepdims=True).repeat(2, 0)
-    assert mistakes(twice, wanted, weight, 2) == (2, 0, 2)
+    assert mistakes(twice, wanted, weight, 2, SAME_RING) == (2, 0, 2)
 
 
 class Flattening(RingNetwork):

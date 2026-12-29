@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from typing import Protocol
 
@@ -31,9 +31,13 @@ NEAREST, FARTHEST = 0.2, 4.3
 RING, EDGE, FADED, OTHER_RING, OTHER_FADED = range(5)
 RINGS, FADES = (RING, OTHER_RING), (FADED, OTHER_FADED)
 ENOUGH = 0.4  # The probability from which on a line counts.
+# A network in doubt which answer a line belongs to puts some of it in both.
+# Lines so close, in note radii, are one unless both together are this sure.
+DOUBTFUL, SURE_OF_TWO = 0.2, 1.2
+SAME_RING, SAME_FADED = 0.05, 0.1
 # Readings from two places are of one ring when both the places and the values
-# are close. From one place only a ring that got into both answers is.
-SAME_PLACE_PX, SAME_APPROACH, SAME_LINE = 4.0, 0.03, 0.008
+# are close.
+SAME_PLACE_PX, SAME_APPROACH = 4.0, 0.03
 # Approaches at which notes with HD can be seen well enough to be labelled.
 FADED_SEEN = 0.4, 0.87
 RING_DOUBTS, FADED_DOUBTS = (0.006, 0.036), (0.02, 0.05)  # Sure, unsure.
@@ -111,7 +115,9 @@ def lights(pictures: np.ndarray) -> np.ndarray:
     return np.stack(parts, 1) / 255
 
 
-def listed(odds: np.ndarray) -> list[tuple[float, float]]:
+def listed(
+    odds: np.ndarray, enough: float = ENOUGH
+) -> list[tuple[float, float]]:
     """The radius and the probability of every line in one answer.
 
     The network learned lines with the profile of a bell curve. The logarithm
@@ -120,7 +126,7 @@ def listed(odds: np.ndarray) -> list[tuple[float, float]]:
     """
     chance = 1 / (1 + np.exp(-odds.astype(np.float64)))
     beside = np.pad(chance, 1)
-    peak = (chance >= beside[:-2]) & (chance > beside[2:]) & (chance > ENOUGH)
+    peak = (chance >= beside[:-2]) & (chance > beside[2:]) & (chance > enough)
     found = []
     for middle in np.nonzero(peak)[0]:
         place = float(middle)
@@ -129,6 +135,22 @@ def listed(odds: np.ndarray) -> list[tuple[float, float]]:
             place += (before - after) / (2 * (before - 2 * top + after))
         found.append((float(radius_at(place)), float(chance[middle])))
     return found
+
+
+def listed_in_both(odds: np.ndarray, same: float) -> list[tuple[float, float]]:
+    """The radius and the probability of every line in a pair of answers."""
+    lines, others = (listed(line, DOUBTFUL) for line in odds)
+    for n, (radius, chance) in enumerate(lines):
+        gaps = [abs(other - radius) for other, _ in others]
+        nearest = int(np.argmin(gaps)) if gaps else 0
+        if not gaps or gaps[nearest] > same:
+            continue
+        other, more = others[nearest]
+        if chance + more < SURE_OF_TWO:
+            del others[nearest]
+            middle = (radius * chance + other * more) / (chance + more)
+            lines[n] = middle, min(1.0, chance + more)
+    return [line for line in lines + others if line[1] > ENOUGH]
 
 
 def _together(a: Detection, b: Detection) -> bool:
@@ -197,12 +219,14 @@ class RingEye:
             )
         ]
         told = [
-            _told(
-                head,
-                _faded(answer, self._read.faded_bias)
-                if head.hidden
-                else _ringed(answer, size),
-            )
+            [
+                _Line(chance, approach, head)
+                for approach, chance in (
+                    _faded(answer, self._read.faded_bias)
+                    if head.hidden
+                    else _ringed(answer, size)
+                )
+            ]
             for head, answer in zip(asked, answers, strict=True)
         ]
         found = [_note(line, asked) for line in _once_each(told)]
@@ -216,21 +240,19 @@ class RingEye:
 
 def _ringed(answer: np.ndarray, size: float) -> Iterator[tuple[float, float]]:
     """The approach rings at one place, as (approach, probability)."""
-    for line in RINGS:
-        for ring, chance in listed(answer[line]):
-            yield ring_approach(ring / size), chance
+    for ring, chance in listed_in_both(answer[list(RINGS)], SAME_RING):
+        yield ring_approach(ring / size), chance
 
 
 def _faded(
     answer: np.ndarray, bias: np.ndarray
 ) -> Iterator[tuple[float, float]]:
     """The notes with HD at one place, as (approach, probability)."""
-    for line in FADES:
-        for ring, chance in listed(answer[line]):
-            approach = faded_approach(ring)
-            # Fainter notes had no label, so readings stop at the limits.
-            if FADED_SEEN[0] + 0.02 < approach < FADED_SEEN[1]:
-                yield unbiased(approach, bias), chance
+    for ring, chance in listed_in_both(answer[list(FADES)], SAME_FADED):
+        approach = faded_approach(ring)
+        # Fainter notes had no label, so their readings stop at the limits.
+        if FADED_SEEN[0] + 0.02 < approach < FADED_SEEN[1]:
+            yield unbiased(approach, bias), chance
 
 
 @dataclass(frozen=True)
@@ -240,17 +262,6 @@ class _Line:
     chance: float
     approach: float
     head: Detection
-
-
-def _told(
-    head: Detection, lines: Iterable[tuple[float, float]]
-) -> list[_Line]:
-    """The notes at one place, each once."""
-    found: list[_Line] = []
-    for approach, chance in sorted(lines, key=lambda line: -line[1]):
-        if all(abs(one.approach - approach) > SAME_LINE for one in found):
-            found.append(_Line(chance, approach, head))
-    return found
 
 
 def _once_each(told: list[list[_Line]]) -> list[_Line]:
