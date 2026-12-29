@@ -14,6 +14,7 @@ from itertools import product
 from osu_vision.datasets.library import (
     BEYOND,
     GIMMICK,
+    TAG,
     entries,
     held_out,
 )
@@ -131,6 +132,9 @@ def groups() -> tuple[Group, ...]:
         Group(
             "gimmicks",
             _songs([entry.map for entry in entries(GIMMICK)], ("", "HD")),
+        ),
+        Group(
+            "tag", _songs([entry.map for entry in entries(TAG)], ("", "HD"))
         ),
         Group("pairs", _pairs()),
         Group("mazes", tuple(c for c in slider_cases() if c.source == "maze")),
