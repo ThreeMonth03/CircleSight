@@ -80,7 +80,7 @@ Flashlight 是例外：沒有圓圈亮著的時候該往哪裡照，沒有標準
 .venv/bin/python scripts/osu_lab.py evaluate exam --paper benchmark --seed 1 --output <報告>.json
 ```
 
-共 245 局，**歌都沒練過，而且整首打完**。每組只問一件事，分開計分，不算總平均：
+共 243 局，**歌都沒練過，而且整首打完**。每組只問一件事，分開計分，不算總平均：
 
 | 組 | 問什麼 | 怎麼考 |
 |---|---|---|
