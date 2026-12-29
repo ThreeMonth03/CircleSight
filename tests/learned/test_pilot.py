@@ -2,14 +2,23 @@ import numpy as np
 import pytest
 
 from osu_vision.control.echo import FLASH_MS, Lead
-from osu_vision.learned.answer import BIN_MS, BINS, KNOTS, NOTED, Answer
-from osu_vision.learned.journal import FIRST_PRESS
+from osu_vision.learned.answer import (
+    BESIDE_PX,
+    BIN_MS,
+    BINS,
+    KNOTS,
+    NOTED,
+    Answer,
+)
+from osu_vision.learned.journal import CENTRE, FIRST_PRESS
 from osu_vision.learned.pilot import TAUGHT_DELAY_MS, LearnedPilot
 from osu_vision.perception.perception import Reading
 from osu_vision.perception.reading import Detection
 
 FRAME_MS, WAIT_MS = 16, 25
-SPOT = 143.5, 111.5  # Where the cursor begins.
+# Where the cursor waits when there is nothing to see, as this player never
+# moves it.
+SPOT = CENTRE.real + BESIDE_PX, CENTRE.imag
 
 
 class Reader:
@@ -78,3 +87,22 @@ def test_it_finds_the_delay_from_when_notes_vanish(every_ms):
     assert pilot.lead_ms == pytest.approx(30, abs=4)
     late = errors(presses, every_ms)[-20:]
     assert np.median(late) == pytest.approx(0, abs=4)
+
+
+def test_it_does_not_wait_where_it_would_hide_a_spinner():
+    pilot = LearnedPilot(Reader(), Lead(17))
+    nothing = Reading([], [], False)
+    for now in np.arange(0.0, 500, FRAME_MS):
+        plan = pilot.plan(now, lambda: nothing, WAIT_MS)
+    last = plan.commands[-1]
+    assert abs(complex(last.x, last.y) - CENTRE) > 15
+
+
+def test_a_note_in_the_middle_is_not_avoided():
+    pilot = LearnedPilot(Reader(), Lead(17))
+    spot = CENTRE.real, CENTRE.imag
+    note = Reading([Detection(*spot, 1.0, 0.5)], [], False)
+    for now in np.arange(0.0, 500, FRAME_MS):
+        plan = pilot.plan(now, lambda: note, WAIT_MS)
+    last = plan.commands[-1]
+    assert abs(complex(last.x, last.y) - CENTRE) < 1
