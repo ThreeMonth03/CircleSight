@@ -37,6 +37,9 @@ TOO_EARLY_MS = 400.0  # A press does nothing to a note this far away.
 LIT_SHARE = 0.5  # Of a circle outside the light that still can be read.
 LEAST_ALPHA = 0.05
 FASTEST_SHARE = 0.5  # Of the speed that hands can have, to follow a ball.
+# How often the hands get one note ahead, for each picture of a fast run, for
+# how long, and what a fast run is.
+SLIP_CHANCE, SLIP_MS, SLIP_GAP_MS = 0.004, (100.0, 800.0), (30.0, 160.0)
 
 
 @dataclass
@@ -134,6 +137,21 @@ class Teacher(Controller):
             for tick in range(begin_ms, begin_ms + length)
         ]
 
+    def one_ahead(self, begin_ms: int) -> Controller | None:
+        """Hands that press every note of a run when the last one is due."""
+        twin, early = self.rehearsal(), 0
+        for note in twin._queue:
+            if not isinstance(note, _Note):
+                continue
+            before = self._notes.get(note.index - 1)
+            gap_ms = note.due_ms - before.due_ms if before else inf
+            if not SLIP_GAP_MS[0] <= gap_ms <= SLIP_GAP_MS[1]:
+                break
+            if note.due_ms - gap_ms >= begin_ms:
+                note.nudge_ms = -gap_ms
+                early += 1
+        return twin if early else None
+
     def _look(self, moment: Moment, begin_ms: int) -> list[_Note]:
         """The notes around now, with what the game says about them."""
         for note in self._coming:
@@ -205,6 +223,35 @@ class Teacher(Controller):
                 track.index,
                 _KnownBall(slider, self._game.style, self._radius),
             )
+
+
+class Slip:
+    """Now and then the hands get one note ahead in a fast run.
+
+    Every note is then pressed when the one before it is due. Players did so
+    to the end of a run, as each press still hit something. They read the
+    right times all along, but had never seen how to get back into time.
+    """
+
+    def __init__(self, rng: np.random.Generator):
+        self._rng, self._until_ms = rng, -inf
+
+    def carry_out(
+        self, teacher: Teacher, begin_ms: int, length: int
+    ) -> list[Command] | None:
+        """What the hands do while they are ahead, or None: they are not."""
+        ahead = teacher.one_ahead(begin_ms)
+        if ahead is None:
+            self._until_ms = -inf  # The run is over.
+            return None
+        if begin_ms >= self._until_ms:
+            if self._rng.random() >= SLIP_CHANCE:
+                return None
+            self._until_ms = begin_ms + self._rng.uniform(*SLIP_MS)
+        return [
+            ahead.command(float(tick))
+            for tick in range(begin_ms, begin_ms + length)
+        ]
 
 
 @dataclass(frozen=True)

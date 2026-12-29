@@ -19,7 +19,8 @@ from osu_vision.learned.answer import APART_MS, LENGTH_MS
 from osu_vision.learned.journal import Journal
 from osu_vision.simulation.game import GREAT, Game
 from osu_vision.simulation.session import CLOCK_MS, Delays, Moment, run
-from osu_vision.training.teacher import Shake, Teacher, UnsteadyHands
+from osu_vision.training import teacher
+from osu_vision.training.teacher import Shake, Slip, Teacher, UnsteadyHands
 
 
 def a_game(family="mixed", flashlight=False):
@@ -41,9 +42,13 @@ def a_stream(gap_ms, notes):
     return Game(chart, game.style, np.random.default_rng(3), False)
 
 
-def play(game, shake=None, lost=lambda _now: False, pressed=None):
-    """The teacher plays, except for the pictures that are lost."""
-    teacher, journal = Teacher(game, game.light is not None), Journal()
+def play(game, shake=None, lost=lambda _now: False, pressed=None, slips=None):
+    """The teacher plays, except for the pictures that are lost.
+
+    Between the two moments of `slips` its hands may get ahead.
+    """
+    slip = Slip(np.random.default_rng(6))
+    shows, journal = Teacher(game, game.light is not None), Journal()
     rng = np.random.default_rng(4)
     hands = UnsteadyHands(shake, rng) if shake else None
 
@@ -51,14 +56,16 @@ def play(game, shake=None, lost=lambda _now: False, pressed=None):
         begin, _ = journal.settle(
             math.ceil(moment.captured_ms + moment.reaction_ms)
         )
-        teacher.take_up(moment, begin, journal)
+        shows.take_up(moment, begin, journal)
         if hands:
-            commands = hands.carry_out(teacher, begin, LENGTH_MS)
+            commands = hands.carry_out(shows, begin, LENGTH_MS)
         else:
-            commands = teacher.show(begin, LENGTH_MS)
+            commands = shows.show(begin, LENGTH_MS)
         if lost(moment.now_ms):
             stays = commands[0]
             commands = [stays] * LENGTH_MS
+        if slips and slips[0] < moment.now_ms < slips[1]:
+            commands = slip.carry_out(shows, begin, LENGTH_MS) or commands
         plan = Schedule(begin, commands)
         journal.promise(plan)
         if pressed is not None:
@@ -111,6 +118,23 @@ def test_it_goes_on_from_wherever_the_hands_got_to():
     assert (game.results[times < middle] == GREAT).all()
     assert (game.results[times > middle + 800] == GREAT).all()
     assert (game.results != GREAT).any()
+
+
+def test_it_shows_how_to_get_back_into_time_after_a_slip(monkeypatch):
+    monkeypatch.setattr(teacher, "SLIP_CHANCE", 1.0)
+    game = a_stream(gap_ms=60.0, notes=50)
+    play(game, slips=(1500, 2300))
+    times = np.array([obj.start_ms for obj in game.chart.objects])
+    early = game.errors[(times > 1700) & (times < 2200)]
+    assert np.median(early) == pytest.approx(-60, abs=8)
+    after = game.errors[times > 2600]
+    assert np.abs(after).max() < 10
+
+
+def test_hands_only_slip_in_a_fast_run(monkeypatch):
+    monkeypatch.setattr(teacher, "SLIP_CHANCE", 1.0)
+    game = a_stream(gap_ms=200.0, notes=10)
+    assert play(game, slips=(0, 9000))["accuracy"] == 1
 
 
 def test_unsteady_hands_make_mistakes_but_not_only():

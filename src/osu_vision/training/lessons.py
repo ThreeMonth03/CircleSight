@@ -48,7 +48,7 @@ from osu_vision.perception.perception import FLASHLIGHT, Eyes, Perception
 from osu_vision.simulation.game import Game
 from osu_vision.simulation.session import Delays, Moment, run
 from osu_vision.simulation.shared_eyes import Invitation, take_seat
-from osu_vision.training.teacher import Shake, Teacher, UnsteadyHands
+from osu_vision.training.teacher import Shake, Slip, Teacher, UnsteadyHands
 
 SHOWN_MS = 100  # So far ahead the teacher shows every command.
 FEWEST_NOTES = 4
@@ -172,6 +172,7 @@ class Lesson:
         self._mind = player.begin() if player else None
         steady = rng.random() < STEADY_SHARE
         self._hands = None if steady else UnsteadyHands(Shake(), rng)
+        self._slip = Slip(rng)
 
     def decide(self, moment: Moment) -> Schedule:
         captured, journal = moment.captured_ms, self._situation.journal
@@ -183,8 +184,11 @@ class Lesson:
         shown = self._teacher.show(begin, SHOWN_MS)
         answer = write_down(shown, captured, begin, journal)
         self.pages.append(Page(captured, table, own, *answer))
-        if self._mind:
-            told = self._mind(captured, table, own)
+        told = self._mind(captured, table, own) if self._mind else None
+        slipped = self._slip.carry_out(self._teacher, begin, LENGTH_MS)
+        if slipped:
+            commands = slipped
+        elif told:
             commands = carry_out(told, captured, begin, journal)
         elif self._hands:
             commands = self._hands.carry_out(self._teacher, begin, LENGTH_MS)
