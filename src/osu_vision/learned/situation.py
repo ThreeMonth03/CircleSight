@@ -6,6 +6,7 @@ import numpy as np
 
 from osu_vision.learned.journal import Journal, View
 from osu_vision.learned.notes import note_table
+from osu_vision.learned.remembered import Remembered
 from osu_vision.perception.pace import Pace
 from osu_vision.perception.perception import Reading
 
@@ -18,6 +19,7 @@ class Situation:
         self.journal = Journal(flashlight)
         self.radius = USUAL_RADIUS_PX
         self.pace = Pace()
+        self.remembered = Remembered(flashlight)
 
     def read(
         self, captured_ms: float, begin_ms: int, reading: Reading
@@ -34,5 +36,13 @@ class Situation:
         view = View(
             captured_ms, begin_ms, reading.spinning, self.radius, stay_ms
         )
-        table = note_table(reading.heads, reading.balls, stay_ms, reading.dots)
+        self.remembered.look(captured_ms, reading.heads, stay_ms)
+        self.remembered.press(self.journal.presses, self.radius)
+        table = note_table(
+            reading.heads,
+            reading.balls,
+            stay_ms,
+            reading.dots,
+            self.remembered.gone(captured_ms, stay_ms),
+        )
         return table, self.journal.facts(view)

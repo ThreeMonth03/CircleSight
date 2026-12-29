@@ -26,6 +26,17 @@ def test_one_note_tells_how_long_all_of_them_stay(stay_ms, hidden):
     assert pace.ms == pytest.approx(stay_ms, rel=0.05)
 
 
+def test_the_ring_of_the_first_note_counts_more_than_all_that_fade():
+    """Fading notes of slow maps read as if they stayed 10 % longer."""
+    pace = Pace()
+    then = watch(pace, 2400.0, 1)
+    then = watch(pace, 2640.0, 20, then, hidden=True)
+    assert pace.ms == pytest.approx(2400.0, rel=0.02)
+    then = watch(pace, 600.0, 1, then)
+    watch(pace, 630.0, 6, then, hidden=True)
+    assert pace.ms == pytest.approx(600.0, rel=0.06)
+
+
 def test_notes_that_hide_each_other_do_not_count():
     pace = Pace()
     for now in np.arange(0, 2000, 16.0):

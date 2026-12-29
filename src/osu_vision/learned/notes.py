@@ -6,6 +6,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
+from osu_vision.learned.remembered import Gone
 from osu_vision.perception.reading import Detection, Way
 
 HEADS, BALLS = 12, 3  # The most that are told: the soonest, the surest.
@@ -22,9 +23,9 @@ WAY_POINTS = slice(9, 17)  # Across and down in turn.
 LEFT = 20  # Seconds until it is due, or 0 while nobody knows.
 LIGHT = slice(21, 24)
 DOTS = slice(LIGHT.stop, LIGHT.stop + 2 * NEAR_DOTS)  # As the way points.
-# About each note. The first tells whether there is anything, the last ones
-# how many dots there are.
-FACTS = DOTS.stop + NEAR_DOTS
+# After the places of the dots comes how many there are.
+AGO = DOTS.stop + NEAR_DOTS  # Seconds since the note was seen: 0 if it is.
+FACTS = AGO + 1  # About each note. The first tells whether there is one.
 
 
 def note_table(
@@ -32,23 +33,28 @@ def note_table(
     balls: Sequence[Detection],
     stay_ms: float | None = None,
     dots: Sequence[complex] = (),
+    gone: Sequence[Gone] = (),
 ) -> np.ndarray:
     """One row per note, [HEADS + BALLS, FACTS].
 
-    `stay_ms` is how long notes stay on the screen, once that is known.
+    `stay_ms` is how long notes stay on the screen, once that is known. Those
+    that are `gone` from sight stand among the others.
     """
     table = np.zeros((HEADS + BALLS, FACTS), np.float32)
-    soonest = sorted(heads, key=lambda head: head.approach)[:HEADS]
+    coming = [(head, 0.0) for head in heads]
+    coming += [(note.head, note.ago_ms) for note in gone]
+    soonest = sorted(coming, key=lambda note: note[0].approach)[:HEADS]
     surest = sorted(balls, key=lambda ball: -ball.score)[:BALLS]
-    for row, head in enumerate(soonest):
+    for row, (head, ago_ms) in enumerate(soonest):
         approach = float(np.clip(head.approach, *APPROACHES))
         left = approach * (stay_ms or 0.0) / 1000
         table[row, : DOTS.start] = _facts(head, approach, head.is_slider, left)
+        table[row, AGO] = ago_ms / 1000
         if head.is_slider:
-            table[row, DOTS.start :] = _near(head, dots)
+            table[row, DOTS.start : AGO] = _near(head, dots)
     for row, ball in enumerate(surest, HEADS):
         table[row, : DOTS.start] = _facts(ball, 0.0, True)
-        table[row, DOTS.start :] = _near(ball, dots)
+        table[row, DOTS.start : AGO] = _near(ball, dots)
     return table
 
 
@@ -75,7 +81,7 @@ def _near(note: Detection, dots: Sequence[complex]) -> np.ndarray:
     """Where the closest dots are from here, then which of them there are."""
     away = np.array(dots, np.complex128) - complex(note.x, note.y)
     away = away[np.argsort(np.abs(away))][:NEAR_DOTS]
-    facts = np.zeros(FACTS - DOTS.start)
+    facts = np.zeros(AGO - DOTS.start)
     places = np.stack([away.real, away.imag], 1).ravel() / WAY_UNIT_PX
     facts[: len(places)] = places
     facts[2 * NEAR_DOTS :][: len(away)] = 1

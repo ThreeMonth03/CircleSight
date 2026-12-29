@@ -11,7 +11,7 @@ def test_a_ball_is_told_the_closest_dots_and_how_many_there_are():
     row = note_table([], [ball], dots=dots)[notes.HEADS]
     places = row[notes.DOTS].reshape(-1, 2) * notes.WAY_UNIT_PX
     assert np.allclose(places[:3], [(8, 0), (0, -16), (80, 0)])
-    assert row[notes.DOTS.stop :].tolist() == [1, 1, 1, 0]
+    assert row[notes.DOTS.stop : notes.AGO].tolist() == [1, 1, 1, 0]
 
 
 def test_circles_are_told_no_dots():

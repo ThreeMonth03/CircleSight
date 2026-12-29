@@ -28,6 +28,9 @@ FEWEST_LOOKS, MOST_BENT = 4, 0.02
 LEAST_WAY, LEAST_WAY_HIDDEN = 0.12, 0.28
 POSSIBLE_MS = 150.0, 3000.0
 REMEMBERED, SURPRISED, OTHER_MAP = 16, 4, 0.15
+# With HD the first note of a map still has its ring, and tells this time far
+# better than all that fade. But it must not be too far away from them.
+LIKELY = 0.2
 
 
 @dataclass
@@ -35,6 +38,7 @@ class _Watched:
     x: float
     y: float
     least_way: float
+    fades: bool
     looks: list[tuple[float, float]] = field(default_factory=list)
 
     def is_at(self, head: Detection, within_px: float) -> bool:
@@ -61,12 +65,22 @@ class Pace:
 
     def __init__(self):
         self._watched: list[_Watched] = []
-        self._stays: deque[float] = deque(maxlen=REMEMBERED)
+        # Each with whether it was read from a ring.
+        self._stays: deque[tuple[float, bool]] = deque(maxlen=REMEMBERED)
+        self._by_ring: float | None = None  # Lasts until another map begins.
 
     @property
     def ms(self) -> float | None:
         """From the first sight of a note until it is due, once known."""
-        return float(np.median(self._stays)) if self._stays else None
+        if not self._stays:
+            return None
+        rings = [stay for stay, by_ring in self._stays if by_ring]
+        if rings:
+            self._by_ring = float(np.median(rings))
+        middle = float(np.median([stay for stay, _ in self._stays]))
+        if self._by_ring and abs(middle / self._by_ring - 1) < LIKELY:
+            return self._by_ring
+        return middle
 
     def add(self, now_ms: float, heads: Sequence[Detection]) -> None:
         for head in heads:
@@ -81,7 +95,7 @@ class Pace:
             self._watched.remove(one)
             stay = _stay_of(one)
             if stay is not None:
-                self._learn(stay)
+                self._learn(stay, not one.fades)
 
     def _alone(self, head: Detection, heads: Sequence[Detection]) -> bool:
         near = [
@@ -98,15 +112,20 @@ class Pace:
                 return
         least = LEAST_WAY_HIDDEN if head.hidden else LEAST_WAY
         looks = [(now_ms, head.approach)]
-        self._watched.append(_Watched(head.x, head.y, least, looks))
+        self._watched.append(
+            _Watched(head.x, head.y, least, head.hidden, looks)
+        )
 
-    def _learn(self, stay: float) -> None:
+    def _learn(self, stay: float, by_ring: bool) -> None:
         """Several surprises in a row mean that another map has begun."""
-        self._stays.append(stay)
-        latest = np.array(self._stays)[-SURPRISED:]
+        self._stays.append((stay, by_ring))
+        latest = np.array([stay for stay, _ in self._stays])[-SURPRISED:]
         known = self.ms or stay
         apart = latest / known - 1
         if len(self._stays) > 2 * SURPRISED and (
             (apart > OTHER_MAP).all() or (apart < -OTHER_MAP).all()
         ):
-            self._stays = deque(latest.tolist(), maxlen=REMEMBERED)
+            self._stays = deque(
+                list(self._stays)[-SURPRISED:], maxlen=REMEMBERED
+            )
+            self._by_ring = None
