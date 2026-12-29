@@ -42,10 +42,12 @@ from osu_vision.perception.rings import (
     FADES,
     RADII,
     RINGS,
+    SAME_FADED,
+    SAME_RING,
     bin_at,
     faded_approach,
     faded_radius,
-    listed,
+    listed_in_both,
     unroll,
 )
 from osu_vision.training import checkpoint
@@ -271,8 +273,7 @@ def calibrate_faded(
         for both, wanted in zip(answers, truth[part], strict=True):
             errors = [
                 faded_approach(ring) - wanted
-                for odds in both
-                for ring, _ in listed(odds)
+                for ring, _ in listed_in_both(both, SAME_FADED)
             ]
             nearest = min(errors, key=abs, default=np.inf)
             if abs(nearest) < SAME_NOTE:
@@ -342,7 +343,9 @@ def ring_loss(odds, wanted, weight):
     return (pairs + edges) / len(odds)
 
 
-def mistakes(odds, wanted, weight, close: float) -> tuple[int, int, int]:
+def mistakes(
+    odds, wanted, weight, close: float, same: float
+) -> tuple[int, int, int]:
     """Count the lines, those not listed, and those listed but not there.
 
     Both come as two answers, and every line counts for one listed line.
@@ -351,7 +354,7 @@ def mistakes(odds, wanted, weight, close: float) -> tuple[int, int, int]:
     peaks = wanted > 0.7
     peaks &= (wanted >= beside[:, :-2]) & (wanted > beside[:, 2:])
     lines = np.nonzero(peaks)[1]
-    found = [bin_at(radius) for line in odds for radius, _ in listed(line)]
+    found = [bin_at(radius) for radius, _ in listed_in_both(odds, same)]
     left = set(range(len(found)))
     missed = 0
     for line in lines:
@@ -393,14 +396,17 @@ class Trainer(PictureLearner):
     def examine(self, arrays: Arrays) -> dict:
         """The loss, and shares of all notes, on clips never trained on."""
         losses = []
-        kinds = {"ring": (RINGS, CLOSE), "faded": (FADES, FADED_CLOSE)}
+        kinds = {
+            "ring": (RINGS, CLOSE, SAME_RING),
+            "faded": (FADES, FADED_CLOSE, SAME_FADED),
+        }
         counts = {name: np.zeros(3) for name in kinds}
         for answer in self.answers(arrays, 512):
             losses.append(ring_loss(*answer).item())
-            for name, (lines, close) in kinds.items():
+            for name, (lines, close, same) in kinds.items():
                 rows = (part[:, lines].cpu().numpy() for part in answer)
                 for odds, wanted, weight in zip(*rows, strict=True):
-                    counts[name] += mistakes(odds, wanted, weight, close)
+                    counts[name] += mistakes(odds, wanted, weight, close, same)
         entry = {"held_out": round(float(np.mean(losses)), 4)}
         for name, count in counts.items():
             # Plain numbers: a checkpoint holds them, and loads nothing else.
