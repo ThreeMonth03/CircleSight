@@ -29,6 +29,7 @@ SPINNER_MS = 300.0, 6000.0  # From the shortest to a long one.
 # From one note of a double tap to the other, in time and in note radii. Most
 # maps put both on one spot, but one in ten of theirs are over 2 radii apart.
 DOUBLED_MS, DOUBLED_APART = (10.0, 35.0), 3.0
+DOTTED_MS = 50.0, 300.0  # Between two dots of one slider.
 DOUBLED_CHANCE, ON_ONE_SPOT = (0.05, 0.5), 0.4
 
 # In beats, and mostly quarters: fifths and thirds are rare but do occur.
@@ -476,4 +477,24 @@ def with_doubles(chart: Chart, rng: np.random.Generator) -> Chart:
         y = float(np.clip(obj.y + apart * np.sin(way), 0, FIELD[1]))
         when = obj.start_ms + gap_ms
         objects.append(HitObject(CIRCLE, x, y, when, when))
+    return replace(chart, objects=objects)
+
+
+def with_dots(chart: Chart, rng: np.random.Generator) -> Chart:
+    """Put dots on every slider that lasts long enough for one.
+
+    Few sliders of real charts have any, but long and winding ones do.
+    """
+    every_ms = float(rng.uniform(*DOTTED_MS))
+    objects = [
+        replace(
+            obj,
+            dots_ms=dots_passed(
+                obj.start_ms, obj.end_ms, obj.slides, every_ms
+            ),
+        )
+        if obj.kind == SLIDER
+        else obj
+        for obj in chart.objects
+    ]
     return replace(chart, objects=objects)

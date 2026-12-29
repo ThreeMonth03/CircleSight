@@ -22,6 +22,7 @@ from osu_vision.datasets.patterns import (
     HARD,
     OWN_LEVEL,
     practice_chart,
+    with_dots,
     with_spinner,
 )
 from osu_vision.datasets.scene import (
@@ -40,6 +41,7 @@ LIGHT_SHARE, LIGHT_RADIUS = 0.12, (74.0, 135.0)  # The FL mod.
 POOR_SHARE = 0.4  # Pictures of a game that goes badly.
 BREAK_SHARE = 0.06  # Moments with an empty field and only the cursor.
 SPINNER_SHARE = 0.1  # Charts that get one, on top of those that have some.
+DOTTED_SHARE = 0.6  # Charts whose sliders all get dots: most are too short.
 # Crowded charts are the hard ones, so they are drawn more often.
 FAMILY_SHARES = {
     "jump": 0.07,
@@ -133,6 +135,8 @@ def sample_chart(
         chart = practice_chart(family, rng, SECONDS_PER_CHART, level)
     if rng.random() < SPINNER_SHARE:
         chart = with_spinner(chart, rng)
+    if rng.random() < DOTTED_SHARE:
+        chart = with_dots(chart, rng)
     chart = perhaps_unshifted(chart, rng)
     return stacked(fit_chart(chart, style))
 

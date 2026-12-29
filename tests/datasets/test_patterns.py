@@ -16,6 +16,7 @@ from osu_vision.datasets.patterns import (
     FAMILIES,
     HARD,
     practice_chart,
+    with_dots,
     with_doubles,
     with_spinner,
 )
@@ -195,3 +196,19 @@ def test_double_taps_come_up_among_the_notes_that_were_there():
     assert len(apart) > 100
     assert max(apart) <= 3.001
     assert np.mean(np.array(apart) > 1) > 0.2
+
+
+def test_every_slider_that_is_long_enough_gets_dots_and_nothing_else_changes():
+    rng = np.random.default_rng(3)
+    before = practice_chart("extreme slider", rng, 20)
+    after = with_dots(before, rng)
+    dotted = 0
+    for old, new in zip(before.objects, after.objects, strict=True):
+        assert replace(new, dots_ms=old.dots_ms) == old or old.kind == SLIDER
+        assert (new.start_ms, new.end_ms) == (old.start_ms, old.end_ms)
+        assert all(old.start_ms < dot < old.end_ms for dot in new.dots_ms)
+        span = (old.end_ms - old.start_ms) / old.slides
+        if old.kind == SLIDER and span > 320:
+            assert new.dots_ms
+            dotted += 1
+    assert dotted

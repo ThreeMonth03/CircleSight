@@ -27,6 +27,7 @@ from osu_vision.datasets.patterns import (
     Difficulty,
     Level,
     practice_chart,
+    with_dots,
     with_doubles,
     with_spinner,
 )
@@ -65,6 +66,7 @@ SPINNER_SHARE = 0.12  # Of the games; few charts have one.
 # Few maps have double taps, but where they do each one breaks the combo. A
 # player that met them only by themselves pressed once for two in a real map.
 DOUBLED_SHARE = 0.15
+DOTTED_SHARE = 0.25  # Charts whose sliders all get dots.
 # Each kind of mod is drawn by itself, so that every combination comes up.
 HIDDEN_CHANCE, FLASHLIGHT_CHANCE = 0.5, 0.12
 SIZES = {"": 0.45, "HR": 0.35, "EZ": 0.2}
@@ -290,6 +292,8 @@ def sample_game(part: str, rng: np.random.Generator) -> Game:
         chart = _generated_chart(slow, rng)
     if rng.random() < SPINNER_SHARE:
         chart = with_spinner(chart, rng)
+    if rng.random() < DOTTED_SHARE:
+        chart = with_dots(chart, rng)
     chart = with_mods(chart, mods)
     if not calm and rng.random() < HURRIED_SHARE:
         chart = hurried(chart, rng)
