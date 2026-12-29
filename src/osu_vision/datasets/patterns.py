@@ -38,6 +38,7 @@ PILE_GAPS = 0.25, 0.5, 1 / 3, 1 / 6, 0.2, 0.125
 # Sliders that begin while others run: how many at once, and in beats how long
 # after one another they begin and how long they last. Many end together.
 AT_ONCE, BEGIN_APART, LAST_BEATS = (2, 9), (0.25, 0.5, 1.0), (1.0, 8.0)
+CROWD, CROWD_SHARE = (9, 21), 0.25  # Sometimes there are far more.
 END_TOGETHER = 0.4
 # From one head to the next: no farther than a fast hand gets in that time.
 CROWDED_PX, REACHED_PX_MS = (30.0, 280.0), 1.6
@@ -333,7 +334,8 @@ def overlapping_sliders(w: Writer) -> None:
     Hardly any chart has them, but those that do have up to dozens at once.
     """
     first_ms, apart = w.now, float(w.rng.choice(BEGIN_APART))
-    count = int(w.rng.integers(*AT_ONCE))
+    crowd = w.rng.random() < CROWD_SHARE
+    count = int(w.rng.integers(*(CROWD if crowd else AT_ONCE)))
     together = w.rng.random() < END_TOGETHER
     longest = max(w.rng.uniform(*LAST_BEATS), apart * count)
     dot_ms = np.inf if w.rng.random() < WITHOUT_DOTS else w.beat_ms
