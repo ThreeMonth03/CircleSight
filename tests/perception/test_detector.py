@@ -7,12 +7,15 @@ from osu_vision.datasets.labels import COLUMNS, ROWS
 from osu_vision.datasets.scene import Play, Timeline, label_moment
 from osu_vision.datasets.style import lab_style
 from osu_vision.frame import (
+    APPROACH,
     BODY,
     CHANNELS,
     DOT,
     DOT_ROW,
     HEAD,
     HEIGHT,
+    HIDDEN,
+    IS_SLIDER,
     MAPS,
     PEAKS,
     WIDTH,
@@ -55,8 +58,8 @@ def a_slider(dots_ms, after=(), **more):
 
 def test_the_dots_that_are_left_are_read_at_their_places():
     objects = a_slider((1150, 1400, 1650))
-    *_, before = decoded(labels_of(objects, 950))
-    *_, halfway = decoded(labels_of(objects, 1450))
+    *_, before, _ = decoded(labels_of(objects, 950))
+    *_, halfway, _ = decoded(labels_of(objects, 1450))
     places = [complex(*to_pixels((x, 200))) for x in (150, 200, 250)]
     assert np.allclose(
         sorted(before, key=lambda dot: dot.real), places, atol=2
@@ -80,7 +83,7 @@ def test_labels_decode_back_to_object_positions_and_progress():
         HitObject(SLIDER, 300, 300, 900, 1300, path=path),
         HitObject(CIRCLE, 101, 203, 1300, 1300),
     ]
-    heads, balls, spinning, _ = decoded(labels_of(objects, 1000))
+    heads, balls, spinning, *_ = decoded(labels_of(objects, 1000))
     assert len(heads) == len(balls) == 1 and not spinning
     assert np.allclose(
         (heads[0].x, heads[0].y), to_pixels((101, 203)), atol=0.01
@@ -186,10 +189,28 @@ def test_network_output_matches_the_labels():
         assert output.shape == (1, CHANNELS, ROWS, COLUMNS)
 
 
+def test_an_end_of_a_slider_is_told_with_little_trust_once_its_head_is_gone():
+    """Then its two ends look the same, so neither gets much of it."""
+    output = np.full((CHANNELS, ROWS, COLUMNS), -6.0, np.float32)
+    trust = np.log(0.3 / 0.7)
+    for column, slides, approach in (
+        (20, 6, 0.2),
+        (50, 6, 0.6),
+        (80, -6, 0.2),
+    ):
+        output[HEAD, 40, column] = trust
+        output[HIDDEN, 40, column] = 6
+        output[IS_SLIDER, 40, column] = slides
+        output[APPROACH, 40, column] = approach
+    heads, *_, late = decode(output)
+    assert not heads
+    assert [round(end.approach, 2) for end in late] == [0.2]
+
+
 def test_a_screen_full_of_false_peaks_stays_bounded():
     noise = np.random.default_rng(0).normal(0, 3, (CHANNELS, ROWS, COLUMNS))
-    heads, balls, *_ = decode(noise.astype(np.float32))
-    assert len(heads) == len(balls) == MOST_PEAKS
+    heads, balls, *_, late = decode(noise.astype(np.float32))
+    assert len(heads) + len(late) == len(balls) == MOST_PEAKS
     assert min(head.score for head in heads) > 0.9
 
 

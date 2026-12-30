@@ -29,6 +29,9 @@ FADES_BELOW = 0.55  # An approach. HD hides no note before that.
 BLINK_MS = 60.0  # Anything else that is not seen for longer is gone.
 OVERDUE_MS = 100.0
 TOO_EARLY_MS, TOO_LATE_MS = 400.0, 200.0  # A press means no note beyond.
+# How far the last sight of a slider may be from what is known of it. Its time
+# is read from the body alone, which tells little.
+LATE_PX, LATE_MS = 5.0, 100.0
 
 
 @dataclass
@@ -53,6 +56,15 @@ class _Known:
 
     def is_at(self, x: float, y: float, within_px: float) -> bool:
         return (self.head.x - x) ** 2 + (self.head.y - y) ** 2 < within_px**2
+
+    def may_be(self, end: Detection, due_ms: float) -> bool:
+        """Whether this is an end of the same slider."""
+        if self.looks < FEWEST_LOOKS or abs(self.due_ms - due_ms) > LATE_MS:
+            return False
+        other = end.way.steps[-1] if end.way and end.way.steps else 0j
+        return self.is_at(end.x, end.y, LATE_PX) or self.is_at(
+            end.x + other.real, end.y + other.imag, LATE_PX
+        )
 
 
 @dataclass(frozen=True)
@@ -97,6 +109,25 @@ class Remembered:
                 self._known.append(known)
             known.see(head, now_ms, dues[h])
         self._known = [k for k in self._known if self._lasts(k, now_ms)]
+
+    def missed(
+        self, now_ms: float, late: Iterable[Detection], stay_ms: float | None
+    ) -> list[Detection]:
+        """The ends of sliders that were never seen while they had heads.
+
+        All others are counted down, which is far better than what their
+        bodies tell. Of those it is also known which end is the head.
+        """
+        if stay_ms is None:
+            return []
+        return [
+            end
+            for end in late
+            if not any(
+                known.may_be(end, now_ms + end.approach * stay_ms)
+                for known in self._known
+            )
+        ]
 
     def _lasts(self, known: _Known, now_ms: float) -> bool:
         if known.due_ms < now_ms - TOO_LATE_MS:

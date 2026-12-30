@@ -40,8 +40,9 @@ class Situation:
         )
         self.remembered.look(captured_ms, reading.heads, stay_ms)
         self.remembered.press(self.journal.presses, self.radius)
+        missed = self.remembered.missed(captured_ms, reading.late, stay_ms)
         table = note_table(
-            reading.heads,
+            [*reading.heads, *missed],
             reading.balls,
             stay_ms,
             reading.dots,
