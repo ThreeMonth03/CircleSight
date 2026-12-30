@@ -53,7 +53,9 @@ from osu_vision.training.teacher import Shake, Slip, Teacher, UnsteadyHands
 SHOWN_MS = 100  # So far ahead the teacher shows every command.
 FEWEST_NOTES = 4
 SECONDS = 8, 16
-LIBRARY_SHARE, SLOW_LIBRARY_SHARE = 0.65, 0.4  # The rest is generated.
+# The rest is generated. Every version since v7 practised more patterns and
+# fewer real maps, and missed more in those of 9 to 15 stars with HD.
+LIBRARY_SHARE, SLOW_LIBRARY_SHARE = 0.75, 0.4
 OWN_SKIN_SHARE = 0.7
 STEADY_SHARE = 0.15  # Of the games of the teacher.
 RATES = 30, 45, 45, 45, 60, 80, 120  # Pictures per second.
@@ -84,7 +86,7 @@ MOST_AT_ONCE, SLOWEST_PREEMPT_MS = 18, 2400.0
 # Only one chart in a hundred has 12 stars or more with its own values. Some
 # are hurried, up to the speed that DT can be set to and to streams as fast as
 # the fastest that people play.
-HURRIED_SHARE = 0.2
+HURRIED_SHARE = 0.3
 TOP_SPEED, SHORTEST_GAP_MS = 2.0, 42.0
 # Streams that nobody has mapped, of up to 1000 BPM: a note every 15 ms. Or
 # only two notes, up to 10 ms apart, which some maps do have.
