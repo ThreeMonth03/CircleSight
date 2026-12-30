@@ -30,6 +30,9 @@ TAIL_EARLY_MS = 36.0  # Letting go this long before the end is fine.
 LAST_LOOK_MS = 1.0  # The game looks once more when a slider has ended.
 # FL: the light gets smaller at a combo of 100 and of 200.
 LIGHT_RADII = {0: 125.0, 100: 101.6, 200: 78.1}
+# The game scales the cursor with the circles, if its player wants that. At
+# this radius, in osu! pixels, the cursor has its usual size.
+USUAL_CURSOR_AT = 64 / 1.8
 LIGHT_PER_MS = 0.0166  # Share of the way to the cursor the light covers.
 WINDOWS = (80, 6, GREAT), (140, 8, OK), (200, 10, MEH)  # At OD 0; per OD.
 TURNS_PER_MINUTE = 90, 150, 225  # What a spinner asks for at OD 0, 5, 10.
@@ -108,7 +111,8 @@ class Game:
         self.interface.draw(image)
         if self._last is not None:
             point = np.array([self._last.x, self._last.y])
-            drawing.cursor(image, point, self._trail(point))
+            size = self.chart.radius / USUAL_CURSOR_AT
+            drawing.cursor(image, point, self._trail(point), size)
         return self.interface.finish(image)
 
     def lasting(self, now: float) -> list[tuple[int, HitObject]]:

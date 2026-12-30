@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -214,3 +215,17 @@ def test_the_flashlight_shrinks_with_the_combo_and_follows_the_cursor():
     game.interface.draw = lambda image: None  # Text stays lit with FL.
     lit = game.frame(300)
     assert not lit[150:, 200:].any()  # Far from the cursor all is dark.
+
+
+def test_the_cursor_is_scaled_with_the_circles_as_the_game_does():
+    lit = []
+    for circle_size in (0, 4, 10):
+        chart = Chart("t", circle_size, 9, 8, [circle(9000)])
+        rng = np.random.default_rng(0)
+        style = lab_style(rng, chart)
+        style = replace(style, background=np.zeros_like(style.background))
+        game = Game(chart, style, rng)
+        game.interface.draw = lambda image: None
+        game.act(100, Command(144, 112, False, 0))
+        lit.append(int((game.frame(100).max(2) > 128).sum()))
+    assert lit[0] > 1.5 * lit[1] > 1.5 * 5 * lit[2] > 0
