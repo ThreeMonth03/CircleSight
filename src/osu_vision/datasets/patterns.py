@@ -28,7 +28,7 @@ MARGIN = 24.0
 SPINNER_MS = 300.0, 6000.0  # From the shortest to a long one.
 # From one note of a double tap to the other, in time and in note radii. Most
 # maps put both on one spot, but one in ten of theirs are over 2 radii apart.
-DOUBLED_MS, DOUBLED_APART = (10.0, 35.0), 3.0
+DOUBLED_MS, DOUBLED_APART = (1.0, 35.0), 3.0
 DOTTED_MS = 50.0, 300.0  # Between two dots of one slider.
 DOUBLED_CHANCE, ON_ONE_SPOT = (0.05, 0.5), 0.4
 
@@ -42,6 +42,7 @@ CROWD, CROWD_SHARE = (9, 21), 0.25  # Sometimes there are far more.
 END_TOGETHER = 0.4
 # From one head to the next: no farther than a fast hand gets in that time.
 CROWDED_PX, REACHED_PX_MS = (30.0, 280.0), 1.6
+STAYS = 0.2  # The share of heads that come up where the last one was.
 # A chain: how long its sliders last, in beats, how long the hand rests after
 # each, and how far from its end the next note lies.
 LINK_BEATS, LINK_GAPS = (0.25, 0.5, 1.0, 2.0, 4.0), (0.0, 0.125, 0.25, 0.5)
@@ -308,6 +309,36 @@ def slider_pile(w: Writer) -> None:
     w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
 
 
+def whips(w: Writer) -> None:
+    """Sliders from one spot whose balls race far away, mostly to come back.
+
+    Nobody can follow these. Who tries is away when the next one begins, as
+    at 131 s of Nhelv [KATASTROPHE]: the hand has to stay where they start.
+    """
+    head, turn = w.spot.copy(), w.rng.uniform(0, 2 * np.pi)
+    gap = float(w.rng.choice([0.25, 0.5], p=[0.8, 0.2]))
+    lasts, laps = w.rng.uniform(0.4, 0.97) * gap, int(w.rng.integers(1, 8))
+    # Towards the middle, where there is room for a large round.
+    inwards = FIELD / 2 - head
+    inwards = inwards / max(1.0, float(np.hypot(*inwards)))
+    radius, comes_back = w.rng.uniform(50, 160), w.rng.random() < 0.7
+    angles = 2 * np.pi * np.linspace(0, laps, 24 * laps + 1)
+    if not comes_back:
+        angles = angles[: len(angles) - int(w.rng.integers(6, 18))]
+    out = np.array([-inwards[1], inwards[0]]) * w.rng.choice([-1, 1])
+    rounds = np.outer(1 - np.cos(angles), inwards)
+    rounds += np.outer(np.sin(angles), out)
+    corners = np.clip(head + radius * rounds, 0, FIELD).round(1)
+    curve = "L" + "".join(f"|{x}:{y}" for x, y in corners[1:])
+    walked = float(np.hypot(*np.diff(corners, axis=0).T).sum())
+    path = slider_path(curve, corners[0], walked)
+    for _ in range(w.rng.integers(4, 25)):
+        w.along(path, lasts * w.beat_ms, 1, np.inf)
+        w.wait(gap - lasts)
+    w.spot, w.heading = head, turn
+    w.move(w.rng.uniform(*w.level.jump_px), 0.0)
+
+
 def kick_sliders(w: Writer) -> None:
     """Very short sliders, each a quarter note long."""
     distance = w.rng.uniform(*w.level.jump_px) * 0.7
@@ -385,7 +416,8 @@ def overlapping_sliders(w: Writer) -> None:
             w.bent(step, beats, length, slides, bend, dot_ms)
         last_ms, w.spot = max(last_ms, w.now), head
         distance = w.rng.uniform(CROWDED_PX[0], max(CROWDED_PX[0], farthest))
-        w.move(distance, w.rng.uniform(0, 2 * np.pi))
+        if w.rng.random() >= STAYS:
+            w.move(distance, w.rng.uniform(0, 2 * np.pi))
     w.now = last_ms
     w.wait(w.rng.choice([0.5, 1.0]))
 
@@ -573,7 +605,7 @@ FAMILIES: dict[str, dict[Phrase, float]] = {
     "uneven pile": {uneven_pile: 0.75, pile: 0.1, jumps: 0.15},
     "pair": {pair: 1.0},
     "heap": {heap: 0.8, jumps: 0.2},
-    "slider pile": {slider_pile: 0.75, jumps: 0.25},
+    "slider pile": {slider_pile: 0.45, whips: 0.35, jumps: 0.2},
     "slider": {long_sliders: 0.65, kick_sliders: 0.2, buzz_slider: 0.15},
     "extreme slider": {extreme_sliders: 0.85, jumps: 0.15},
     "chain": {chained_sliders: 0.5, coils: 0.4, jumps: 0.1},

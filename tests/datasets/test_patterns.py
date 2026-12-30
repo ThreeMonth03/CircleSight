@@ -17,8 +17,10 @@ from osu_vision.datasets.patterns import (
     COIL_PX,
     FAMILIES,
     HARD,
+    Writer,
     blanket,
     practice_chart,
+    whips,
     with_dots,
     with_doubles,
     with_spinner,
@@ -88,6 +90,18 @@ def test_short_sliders_of_a_chain_leave_as_long_a_rest_as_real_ones():
         and (lasts := slider.end_ms - slider.start_ms) < 150
     }
     assert {1, 2, 3} <= rests
+
+
+def test_whips_start_on_one_spot_and_are_too_fast_to_follow():
+    w = Writer(np.random.default_rng(3), HARD)
+    whips(w)
+    heads = np.array([(slider.x, slider.y) for slider in w.objects])
+    assert len(heads) >= 4
+    assert np.ptp(heads, axis=0).max() < 1
+    for slider, after in pairwise(w.objects):
+        assert slider.end_ms <= after.start_ms
+        far = np.hypot(*(slider.path - heads[0]).T).max()
+        assert far > 80
 
 
 def test_a_pile_stays_on_one_spot_without_the_usual_shift():
@@ -274,7 +288,7 @@ def test_double_taps_come_up_among_the_notes_that_were_there():
         assert times == sorted(times)
         for first, second in pairwise(chart.objects):
             if id(second) not in kept:
-                assert 10 <= second.start_ms - first.start_ms <= 35
+                assert 1 <= second.start_ms - first.start_ms <= 35
                 far = np.hypot(second.x - first.x, second.y - first.y)
                 apart.append(far / chart.radius)
     assert len(apart) > 100
