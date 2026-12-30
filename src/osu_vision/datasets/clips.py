@@ -13,7 +13,7 @@ from itertools import islice
 import numpy as np
 
 from osu_vision.datasets import drawing
-from osu_vision.datasets.beatmap import CIRCLE, SPINNER, Chart
+from osu_vision.datasets.beatmap import CIRCLE, SLIDER, SPINNER, Chart
 from osu_vision.datasets.interface import Interface, render_menu
 from osu_vision.datasets.labels import Labels
 from osu_vision.datasets.mods import SPEEDS, at_speed
@@ -44,21 +44,24 @@ SPINNER_SHARE = 0.1  # Charts that get one, on top of those that have some.
 DOTTED_SHARE = 0.6  # Charts whose sliders all get dots: most are too short.
 # Crowded charts are the hard ones, so they are drawn more often.
 FAMILY_SHARES = {
-    "jump": 0.05,
-    "stream": 0.09,
+    "jump": 0.04,
+    "stream": 0.08,
     "pair": 0.07,
-    "tech": 0.08,
-    "stack": 0.10,
+    "tech": 0.07,
+    "stack": 0.08,
     "pile": 0.05,
     "uneven pile": 0.03,
-    "heap": 0.07,
+    "heap": 0.06,
     "slider pile": 0.04,
-    "slider": 0.09,
+    "slider": 0.07,
+    "chain": 0.10,
     "extreme slider": 0.06,
     "maze": 0.08,
-    "overlap": 0.12,
+    "overlap": 0.10,
     "mixed": 0.07,
 }
+# Where the cursor follows a ball it is on it, give or take some pixels.
+HELD_SHARE, HELD_PX, HELD_LAG_MS = 0.7, 5.0, 10.0
 MOMENTS_PER_CHART = 5
 SECONDS_PER_CHART = 8.0
 
@@ -82,6 +85,9 @@ class WanderingCursor:
         # Pixels per ms. In breaks it rests, and must not look like a note.
         self.velocity = rng.normal(0, 0.35, 2) * (rng.random() < 0.75)
         self.trail_ms = rng.uniform(10, 45)
+
+    def hold(self, ball: np.ndarray, velocity: np.ndarray) -> None:
+        self.point, self.velocity = ball, velocity
 
     def at(self, lag_ms: float) -> np.ndarray:
         return self.point - self.velocity * lag_ms
@@ -173,6 +179,20 @@ def _moment(timeline: Timeline, style: Style, rng) -> float:
     return anchor.start_ms - rng.uniform(-60, style.preempt * 0.9)
 
 
+def _held_ball(
+    timeline: Timeline, style: Style, play: Play, now: float
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """The place and the pixels per ms of a ball that is being followed."""
+    for shown in timeline.going_on(now):
+        if shown.obj.kind == SLIDER and shown.index in play.followed:
+            here, before = (
+                style.to_pixels(shown.obj.position_at(at_ms))
+                for at_ms in (now, now - HELD_LAG_MS)
+            )
+            return here, (here - before) / HELD_LAG_MS
+    return None
+
+
 def chart_clip(timeline: Timeline, style: Style, rng) -> Clip:
     now, play = _moment(timeline, style, rng), sample_play(timeline, rng)
     spots = [
@@ -180,6 +200,10 @@ def chart_clip(timeline: Timeline, style: Style, rng) -> Clip:
         for shown in timeline.near(now, style.preempt)
     ]
     interface, cursor = Interface(rng), WanderingCursor(rng, np.array(spots))
+    held = _held_ball(timeline, style, play, now)
+    if held and rng.random() < HELD_SHARE:
+        ball, velocity = held
+        cursor.hold(ball + rng.normal(0, HELD_PX, 2), velocity)
     light = 0.0
     if rng.random() < LIGHT_SHARE:
         light = style.scale * rng.uniform(*LIGHT_RADIUS)

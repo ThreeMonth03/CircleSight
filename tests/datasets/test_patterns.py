@@ -13,6 +13,7 @@ from osu_vision.datasets.beatmap import (
 )
 from osu_vision.datasets.clips import sample_clips
 from osu_vision.datasets.patterns import (
+    BESIDE_PX,
     FAMILIES,
     HARD,
     blanket,
@@ -62,6 +63,18 @@ def test_families_differ_the_way_their_names_say():
     assert len(np.unique(tech_beats.round(2))) > len(
         np.unique(stream_beats.round(2))
     )
+
+
+def test_the_next_note_of_a_chain_lies_where_the_ball_arrives():
+    chart = practice_chart("chain", np.random.default_rng(4), 60)
+    away = [
+        np.hypot(*(np.array([after.x, after.y]) - before.position_at(1e9)))
+        for before, after in zip(
+            chart.objects, chart.objects[1:], strict=False
+        )
+        if before.kind == SLIDER
+    ]
+    assert np.mean(np.array(away) < BESIDE_PX + 1) > 0.7
 
 
 def test_a_pile_stays_on_one_spot_without_the_usual_shift():

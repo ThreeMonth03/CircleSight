@@ -42,6 +42,10 @@ CROWD, CROWD_SHARE = (9, 21), 0.25  # Sometimes there are far more.
 END_TOGETHER = 0.4
 # From one head to the next: no farther than a fast hand gets in that time.
 CROWDED_PX, REACHED_PX_MS = (30.0, 280.0), 1.6
+# A chain: how long its sliders last, in beats, how long the hand rests after
+# each, and how far from its end the next note lies.
+LINK_BEATS, LINK_GAPS = (0.25, 0.5, 1.0, 2.0, 4.0), (0.0, 0.125, 0.25, 0.5)
+BESIDE_PX = 24.0
 # A blanket: how many sliders lie side by side and how close, and how many
 # notes come below them.
 LAYERS, SIDE_BY_SIDE_PX, BELOW = (2, 8), (12.0, 60.0), (4, 17)
@@ -384,6 +388,27 @@ def overlapping_sliders(w: Writer) -> None:
     w.wait(w.rng.choice([0.5, 1.0]))
 
 
+def chained_sliders(w: Writer) -> None:
+    """Every note lies where the slider before it ends, or beside that.
+
+    So it comes up below the ball, inside the circle around it. In a real
+    EXILE with HDHRDT such notes were told in half of the pictures only.
+    """
+    for _ in range(w.rng.integers(3, 9)):
+        beats = float(w.rng.choice(LINK_BEATS))
+        slides = int(w.rng.choice([1, 1, 1, 2]))
+        speed = w.rng.uniform(*w.level.slider_px_beat)
+        step, length = w.room(float(np.clip(speed * beats / slides, 30, 420)))
+        w.bent(step, beats, length, slides, w.rng.uniform(-0.3, 0.3))
+        w.move(w.rng.uniform(0, BESIDE_PX), w.rng.uniform(0, 6.3))
+        w.wait(float(w.rng.choice(LINK_GAPS)))
+        if w.rng.random() < 0.3:
+            w.circle()
+            w.wait(0.25)
+    w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
+    w.wait(0.5)
+
+
 def blanket(w: Writer) -> None:
     """Long sliders side by side, and notes that lie below them.
 
@@ -523,6 +548,7 @@ FAMILIES: dict[str, dict[Phrase, float]] = {
     "slider pile": {slider_pile: 0.75, jumps: 0.25},
     "slider": {long_sliders: 0.65, kick_sliders: 0.2, buzz_slider: 0.15},
     "extreme slider": {extreme_sliders: 0.85, jumps: 0.15},
+    "chain": {chained_sliders: 0.85, jumps: 0.15},
     "maze": {maze_slider: 0.6, jumps: 0.4},
     "overlap": {overlapping_sliders: 0.5, blanket: 0.35, jumps: 0.15},
     "mixed": {
