@@ -9,6 +9,7 @@ import numpy as np
 
 from osu_vision.frame import HEIGHT, WIDTH
 
+CYAN = 235, 235, 20  # The glow of the cursor of the lab.
 SHIFT = 4  # OpenCV fixed-point fractional bits, for subpixel drawing.
 # FL as in lazer: it is dark from 1.4 radii on, and dim while a slider is held.
 LIGHT_EDGE, LIGHT_DIMMED = 0.4, 0.2
@@ -67,14 +68,20 @@ def text(image, words, origin, size, level) -> None:
     cv2.putText(image, words, spot, 0, size, (level,) * 3, 1, cv2.LINE_AA)
 
 
-def cursor(image, point, previous) -> None:
-    """The lab skin's cyan cursor with a short trail behind it."""
+def cursor(image, point, previous, size=1.0, glow=CYAN) -> None:
+    """A bright dot in a glow with a short trail behind it.
+
+    By itself it looks as in the lab. Its size there is 1.
+    """
     line, spot = cv2.LINE_AA, fixed(point)
+    halo, core = (round(size * (part << SHIFT)) for part in (6, 3))
+    tail = tuple(max(0, part - 35) for part in glow)
     layer = np.zeros_like(image)
-    cv2.line(layer, fixed(previous), spot, (200, 200, 0), 5, line, SHIFT)
-    cv2.circle(layer, spot, 6 << SHIFT, (235, 235, 20), -1, line, SHIFT)
+    width = max(1, round(5 * size))
+    cv2.line(layer, fixed(previous), spot, tail, width, line, SHIFT)
+    cv2.circle(layer, spot, halo, glow, -1, line, SHIFT)
     layer = cv2.GaussianBlur(layer, (5, 5), 1.4)
-    cv2.circle(layer, spot, 3 << SHIFT, (255, 255, 235), -1, line, SHIFT)
+    cv2.circle(layer, spot, core, (255, 255, 235), -1, line, SHIFT)
     np.maximum(image, layer, out=image)
 
 

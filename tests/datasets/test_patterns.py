@@ -11,7 +11,7 @@ from osu_vision.datasets.beatmap import (
     Chart,
     HitObject,
 )
-from osu_vision.datasets.clips import sample_clips
+from osu_vision.datasets.clips import WanderingCursor, sample_clips
 from osu_vision.datasets.patterns import (
     BESIDE_PX,
     FAMILIES,
@@ -207,6 +207,21 @@ def test_notes_on_a_slider_end_go_below_it():
 def test_notes_far_apart_in_time_do_not_stack():
     notes = [HitObject(CIRCLE, 100, 100, t, t) for t in (0, 2000)]
     assert stack_heights(chart_of(*notes)) == [0, 0]
+
+
+def test_practice_shows_cursors_of_many_sizes():
+    rng, nowhere = np.random.default_rng(2), np.empty((0, 2))
+    sizes = []
+    for _ in range(60):
+        cursor = WanderingCursor(rng, nowhere)
+        cursor.point = np.array([WIDTH, HEIGHT]) / 2
+        image = np.zeros((HEIGHT, WIDTH, 3), np.uint8)
+        cursor.draw(image, 0.0)
+        if cursor.visible:
+            rows = np.flatnonzero(image.max((1, 2)) > 128)
+            sizes.append(rows[-1] - rows[0] + 1)
+    assert min(sizes) < 0.5 * np.median(sizes)
+    assert max(sizes) > 1.3 * np.median(sizes)
 
 
 def test_clips_join_three_frames_and_mostly_show_targets():

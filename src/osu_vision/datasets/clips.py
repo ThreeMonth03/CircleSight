@@ -42,6 +42,9 @@ POOR_SHARE = 0.4  # Pictures of a game that goes badly.
 BREAK_SHARE = 0.06  # Moments with an empty field and only the cursor.
 # Charts drawn so far aside that notes lie across the edge of the picture.
 ASIDE_SHARE, ASIDE_PX = 0.1, 80.0
+# Other players have other cursors, and the game can scale them with the
+# circles: then they are a quarter as large at CS 10 as at CS 4.
+OTHER_CURSORS, CURSOR_SIZES = 0.5, (0.25, 1.7)
 SPINNER_SHARE = 0.1  # Charts that get one, on top of those that have some.
 DOTTED_SHARE = 0.6  # Charts whose sliders all get dots: most are too short.
 # Crowded charts are the hard ones, so they are drawn more often.
@@ -87,6 +90,10 @@ class WanderingCursor:
         # Pixels per ms. In breaks it rests, and must not look like a note.
         self.velocity = rng.normal(0, 0.35, 2) * (rng.random() < 0.75)
         self.trail_ms = rng.uniform(10, 45)
+        self.size, self.glow = 1.0, drawing.CYAN
+        if rng.random() < OTHER_CURSORS:
+            self.size = float(np.exp(rng.uniform(*np.log(CURSOR_SIZES))))
+            self.glow = tuple(rng.integers(20, 256, 3).tolist())
 
     def hold(self, ball: np.ndarray, velocity: np.ndarray) -> None:
         self.point, self.velocity = ball, velocity
@@ -98,7 +105,7 @@ class WanderingCursor:
         if self.visible:
             point = self.at(lag_ms)
             before = point - self.velocity * self.trail_ms
-            drawing.cursor(image, point, before)
+            drawing.cursor(image, point, before, self.size, self.glow)
 
 
 def sample_lags(rng: np.random.Generator) -> list[float]:
