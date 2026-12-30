@@ -97,6 +97,15 @@ def test_a_heap_is_made_of_short_sliders_that_lie_on_each_other():
     assert 8 < np.median(steps) < 60
 
 
+def test_a_slider_pile_is_many_short_sliders_almost_on_one_spot():
+    chart = practice_chart("slider pile", np.random.default_rng(3), 60)
+    sliders = [o for o in chart.objects if o.kind == SLIDER]
+    assert len(sliders) > 0.6 * len(chart.objects)
+    beats, steps = gaps("slider pile")
+    assert np.median(beats) == pytest.approx(0.25)
+    assert np.median(steps) < 8
+
+
 def test_overlapping_sliders_run_together_and_stay_on_the_field():
     chart = practice_chart("overlap", np.random.default_rng(3), 120)
     sliders = [o for o in chart.objects if o.kind == SLIDER]

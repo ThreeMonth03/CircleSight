@@ -44,18 +44,19 @@ SPINNER_SHARE = 0.1  # Charts that get one, on top of those that have some.
 DOTTED_SHARE = 0.6  # Charts whose sliders all get dots: most are too short.
 # Crowded charts are the hard ones, so they are drawn more often.
 FAMILY_SHARES = {
-    "jump": 0.06,
+    "jump": 0.05,
     "stream": 0.09,
     "pair": 0.07,
     "tech": 0.08,
     "stack": 0.10,
     "pile": 0.05,
     "uneven pile": 0.03,
-    "heap": 0.08,
+    "heap": 0.07,
+    "slider pile": 0.04,
     "slider": 0.09,
     "extreme slider": 0.06,
     "maze": 0.08,
-    "overlap": 0.14,
+    "overlap": 0.12,
     "mixed": 0.07,
 }
 MOMENTS_PER_CHART = 5

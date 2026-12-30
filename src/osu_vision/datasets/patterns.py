@@ -284,6 +284,24 @@ def heap(w: Writer) -> None:
     w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
 
 
+def slider_pile(w: Writer) -> None:
+    """Very short sliders that begin on one spot, or creep along slowly.
+
+    Each hides the next, so that soon only the rhythm tells when to press.
+    """
+    creeps = w.rng.uniform(1, 8) if w.rng.random() < 0.6 else 0.0
+    creeping, way = w.heading, w.rng.uniform(0, 2 * np.pi)
+    lasts, length = w.rng.uniform(0.3, 0.8) * 0.25, w.rng.uniform(10, 70)
+    for _ in range(w.rng.integers(8, 49)):
+        head, w.heading = w.spot, way
+        w.slider(lasts, length)
+        w.wait(0.25 - lasts)
+        w.spot, w.heading = head, creeping
+        w.move(creeps, w.rng.normal(0, 0.05))
+        creeping = w.heading
+    w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
+
+
 def kick_sliders(w: Writer) -> None:
     """Very short sliders, each a quarter note long."""
     distance = w.rng.uniform(*w.level.jump_px) * 0.7
@@ -502,6 +520,7 @@ FAMILIES: dict[str, dict[Phrase, float]] = {
     "uneven pile": {uneven_pile: 0.75, pile: 0.1, jumps: 0.15},
     "pair": {pair: 1.0},
     "heap": {heap: 0.8, jumps: 0.2},
+    "slider pile": {slider_pile: 0.75, jumps: 0.25},
     "slider": {long_sliders: 0.65, kick_sliders: 0.2, buzz_slider: 0.15},
     "extreme slider": {extreme_sliders: 0.85, jumps: 0.15},
     "maze": {maze_slider: 0.6, jumps: 0.4},
