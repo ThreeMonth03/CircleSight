@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 import torch
 
 from osu_vision.datasets.autolabel import to_pixels
@@ -90,6 +91,17 @@ def test_labels_decode_back_to_object_positions_and_progress():
     )
     assert np.isclose(heads[0].approach, 0.5)
     assert np.allclose((balls[0].x, balls[0].y), to_pixels((325, 300)), atol=2)
+
+
+def test_a_note_cut_by_the_edge_is_told_where_its_middle_is():
+    notes = [
+        HitObject(CIRCLE, 256, 436, 1000, 1000),  # Its upper part shows.
+        HitObject(CIRCLE, 100, 470, 1000, 1000),  # Only its ring does.
+    ]
+    heads, *_ = decoded(labels_of(notes, now=700))
+    assert [(head.x, head.y) for head in heads] == [
+        pytest.approx(to_pixels((256, 436)), abs=0.1)
+    ]
 
 
 def test_the_way_of_a_slider_is_read_from_its_head_and_its_ball():

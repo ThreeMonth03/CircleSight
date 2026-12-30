@@ -40,6 +40,8 @@ MENU_SHARE, REAL_CHART_SHARE = 0.06, 0.4
 LIGHT_SHARE, LIGHT_RADIUS = 0.12, (74.0, 135.0)  # The FL mod.
 POOR_SHARE = 0.4  # Pictures of a game that goes badly.
 BREAK_SHARE = 0.06  # Moments with an empty field and only the cursor.
+# Charts drawn so far aside that notes lie across the edge of the picture.
+ASIDE_SHARE, ASIDE_PX = 0.1, 80.0
 SPINNER_SHARE = 0.1  # Charts that get one, on top of those that have some.
 DOTTED_SHARE = 0.6  # Charts whose sliders all get dots: most are too short.
 # Crowded charts are the hard ones, so they are drawn more often.
@@ -240,6 +242,9 @@ def _endless_clips(
                 yield menu_clip(rng)
             continue
         style = sample_style(rng)
+        if rng.random() < ASIDE_SHARE:
+            aside = rng.uniform(-ASIDE_PX, ASIDE_PX, 2)
+            style = replace(style, shift=style.shift + aside)
         timeline = Timeline(sample_chart(charts, style, rng))
         for _ in range(MOMENTS_PER_CHART):
             yield chart_clip(timeline, style, rng)
