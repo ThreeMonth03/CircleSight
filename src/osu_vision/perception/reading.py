@@ -39,8 +39,8 @@ BIAS_KNOTS = np.linspace(0.05, 0.95, 10)
 LEAST_BALL = 0.25
 # With HD a head is gone at this approach, but the body of a slider stays.
 HEAD_GONE = 0.4
-# Its two ends look the same. A network that cannot know which is the head gives
-# each about half its trust, so both are told.
+# Its two ends look the same. A network that cannot know which is the head
+# gives each about half its trust, so both are told.
 LEAST_LATE = 0.2
 
 
