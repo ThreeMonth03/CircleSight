@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol
 
@@ -19,6 +19,7 @@ import cv2
 import numpy as np
 
 from osu_vision.frame import ring_approach
+from osu_vision.perception.ball_circles import BallCircles
 from osu_vision.perception.reading import Detection, unbiased
 
 ANGLES, RADII = 64, 83
@@ -44,6 +45,9 @@ RING_DOUBTS, FADED_DOUBTS = (0.006, 0.036), (0.02, 0.05)  # Sure, unsure.
 # Measured edges until the size counts as known, and how far the detector may
 # disagree with it. The network learned to cope with 12 percent.
 FEWEST_SIZES, SIZE_LIMIT = 20, 0.1
+# So many of the latest notes tell whether HD is on, and that takes a few of
+# them: a picture behind the playfield can pass for one or two.
+LATEST, FEWEST_FADED = 8, 4
 
 # Where brightness is measured, in note radii: inside, on the edge, around.
 LIGHT_AT = (0.3, 0.8), (0.88, 1.04), (1.15, 1.4)
@@ -174,6 +178,8 @@ class RingEye:
     def __init__(self, read: RingReader):
         self._read = read
         self._sizes: deque[float] = deque(maxlen=300)  # In frame pixels.
+        self._latest: deque[Detection] = deque(maxlen=LATEST)
+        self._circles = BallCircles()
 
     def _known(self, typical: float) -> float | None:
         """The remembered size, unless the detector sees another one.
@@ -189,13 +195,48 @@ class RingEye:
             return None
         return known
 
+    def _hd_is_on(self, heads: list[Detection]) -> bool:
+        """Whether notes have no rings, by the latest away from any ball."""
+        for head in heads:
+            if self._circles.near(head):
+                continue
+            others = [
+                note
+                for note in self._latest
+                if math.hypot(note.x - head.x, note.y - head.y)
+                > head.radius / 2
+            ]
+            self._latest = deque([*others, head], maxlen=LATEST)
+        faded = sum(note.hidden for note in self._latest)
+        return faded >= FEWEST_FADED and 2 * faded > len(self._latest)
+
     def look(
-        self, heads: list[Detection], pixels: np.ndarray
+        self,
+        heads: list[Detection],
+        pixels: np.ndarray,
+        balls: Sequence[Detection] = (),
+        now_ms: float = 0.0,
     ) -> list[Detection]:
         """A spot with more notes than heads gets the missing ones.
 
-        Heads for which nothing is listed keep their first reading.
+        Heads for which nothing is listed keep their first reading, unless
+        that came from the circle around a ball: with HD only the first note
+        of a map has a ring, and anything like one beside a ball is that.
         """
+        misread = set[tuple[float, float]]()
+        self._circles.add(now_ms, balls)
+        if self._hd_is_on(heads):
+            misread = {
+                (head.x, head.y)
+                for head in heads
+                if not head.hidden and self._circles.near(head)
+            }
+            heads = [
+                replace(head, hidden=True)
+                if (head.x, head.y) in misread
+                else head
+                for head in heads
+            ]
         if not heads:
             return heads
         typical = float(np.median([head.radius for head in heads]))
@@ -233,7 +274,8 @@ class RingEye:
         unread = [
             head
             for head in asked
-            if not any(_together(head, other) for other in found)
+            if (head.x, head.y) not in misread
+            and not any(_together(head, other) for other in found)
         ]
         return unread + found
 

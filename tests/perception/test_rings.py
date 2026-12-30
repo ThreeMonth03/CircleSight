@@ -237,6 +237,39 @@ def test_with_hidden_the_faded_notes_of_a_stack_are_told_apart():
     assert all(note.hidden for note in found)
 
 
+def seen_notes(eye, image, spots, hidden):
+    for x in spots:
+        eye.look([head(x, 60, 0.6, hidden=hidden)], image)
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_with_hidden_a_ring_beside_a_ball_is_the_circle_around_it(hidden):
+    """In a real Glacierfall with HDHRDT these passed for notes due at once."""
+    eye, image = RingEye(brightest), ring_image((140, 110, 0.2))
+    seen_notes(eye, image, (30, 90, 150, 210), hidden)
+    ball = Detection(144, 110, 0.9, 0.0)
+    told = eye.look([head(140, 110, 0.2)], image, [ball], now_ms=100.0)
+    assert len(told) == (0 if hidden else 1)
+    # It closes and fades for a while after the ball has gone.
+    assert len(eye.look([head(140, 110, 0.2)], image, (), 300.0)) == len(told)
+    assert len(eye.look([head(140, 110, 0.2)], image, (), 400.0)) == 1
+
+
+def test_with_hidden_the_first_note_keeps_its_ring():
+    """Shapes in the picture behind a real FREEDOM DiVE told of HD already."""
+    eye, image = RingEye(brightest), ring_image((140, 110, 0.7))
+    seen_notes(eye, image, (30, 90, 150, 210), hidden=True)
+    [first] = eye.look([head(140, 110, 0.7)], image)
+    assert first.approach == pytest.approx(0.7, abs=0.02)
+
+
+def test_one_shape_that_stays_does_not_tell_of_hidden():
+    eye, image = RingEye(brightest), ring_image((140, 110, 0.2))
+    seen_notes(eye, image, [90] * 30, hidden=True)
+    ball = Detection(144, 110, 0.9, 0.0)
+    assert eye.look([head(140, 110, 0.2)], image, [ball])
+
+
 def test_a_note_is_told_how_bright_it_is_and_what_is_around_it():
     image = np.zeros((HEIGHT, WIDTH, 9), np.uint8)
     image[..., :3] = 51

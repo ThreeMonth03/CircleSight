@@ -62,6 +62,18 @@ def test_a_ring_amid_notes_that_fade_is_a_misreading():
     assert pace.ms == pytest.approx(500.0, rel=0.02)
 
 
+def test_the_circle_around_a_ball_teaches_nothing():
+    """After a slider it closed like a ring, and EXILE was lost in seconds."""
+    pace = Pace()
+    then = watch(pace, 300.0, 1)
+    pace.add(then, [], [Detection(100, 80, 1.0, 0.0)])
+    for age in np.arange(0, 200, 16.0):
+        circle = Detection(104, 80, 1.0, 0.5 - age / 700, radius=15.0)
+        pace.add(then + age, [circle])
+    pace.add(then + 1000, [])
+    assert pace.ms == pytest.approx(300.0, rel=0.05)
+
+
 def test_notes_that_hide_each_other_do_not_count():
     pace = Pace()
     for now in np.arange(0, 2000, 16.0):

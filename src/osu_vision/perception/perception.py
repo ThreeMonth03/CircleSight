@@ -95,7 +95,7 @@ class Perception:
             self._network(pixels), approach_bias=self._network.approach_bias
         )
         if self._ring_eye:
-            heads = self._ring_eye.look(heads, pixels)
+            heads = self._ring_eye.look(heads, pixels, balls, now_ms)
         return Reading(heads, balls, spinning, dots, late)
 
     def look(self, frame: np.ndarray, now_ms: float) -> Sight:

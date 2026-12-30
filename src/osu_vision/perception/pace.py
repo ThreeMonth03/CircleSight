@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from osu_vision.perception.ball_circles import BallCircles
 from osu_vision.perception.reading import Detection
 
 SAME_PX, ALONE_PX = 3.0, 8.0
@@ -77,6 +78,7 @@ class Pace:
         self._watched: list[_Watched] = []
         self._rings: deque[float] = deque(maxlen=RINGS)
         self._fades: deque[float] = deque(maxlen=FADES)
+        self._circles = BallCircles()
         self._rings_in_a_row = 0
         self._odd_ring: float | None = None  # Perhaps of the next map.
         self._faded_ms = np.inf  # When the last note that fades came up.
@@ -93,11 +95,15 @@ class Pace:
         trust = 1 / (1 + (EVEN_MS / faded) ** 3)
         return faded + trust * (float(np.median(near)) - faded)
 
-    def add(self, now_ms: float, heads: Sequence[Detection]) -> None:
+    def add(
+        self,
+        now_ms: float,
+        heads: Sequence[Detection],
+        balls: Sequence[Detection] = (),
+    ) -> None:
+        self._circles.add(now_ms, balls)
         for head in heads:
-            first, last = CLEAR_HIDDEN if head.hidden else CLEAR
-            clear = first < head.approach < last and head.score > SURE
-            if clear and self._alone(head, heads):
+            if self._is_clear(head) and self._alone(head, heads):
                 self._look(now_ms, head)
         finished = [
             one for one in self._watched if now_ms - one.looks[-1][0] > LOST_MS
@@ -113,6 +119,12 @@ class Pace:
                 self._learn_fade(stay)
             else:
                 self._learn_ring(stay, came_ms)
+
+    def _is_clear(self, head: Detection) -> bool:
+        first, last = CLEAR_HIDDEN if head.hidden else CLEAR
+        if not first < head.approach < last or head.score <= SURE:
+            return False
+        return head.hidden or not self._circles.near(head)
 
     def _alone(self, head: Detection, heads: Sequence[Detection]) -> bool:
         near = [

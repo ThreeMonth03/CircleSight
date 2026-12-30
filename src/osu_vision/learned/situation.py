@@ -33,7 +33,7 @@ class Situation:
         if reading.heads:
             middle = float(np.median([head.radius for head in reading.heads]))
             self.radius += (middle - self.radius) * RADIUS_SHARE
-        self.pace.add(captured_ms, reading.heads)
+        self.pace.add(captured_ms, reading.heads, reading.balls)
         stay_ms = self.pace.ms
         view = View(
             captured_ms, begin_ms, reading.spinning, self.radius, stay_ms
