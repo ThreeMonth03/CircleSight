@@ -3,6 +3,9 @@
 The game asks for the ball only at the dots, turns and end of a slider. In
 between, the cursor may stay behind or cut corners, as people do. A ball that
 runs through a maze, or all over the screen, needs no fast hand then.
+
+A slow ball is followed closely instead. Cutting its corners saves nothing, and
+takes the room that a late press or a slow picture needs.
 """
 
 from __future__ import annotations
@@ -15,6 +18,10 @@ STEP_MS = 4.0
 # How far from the ball, in radii of a note. The game follows it up to 2.4,
 # but once it was lost only within one. Hands are not exact, so stay closer.
 AT_A_CHECK, BETWEEN = 0.4, 1.4
+# The speeds, in radii a second, up to which a ball is followed as closely as
+# at a check, and from which the cursor may take all the room there is. Half of
+# the sliders in maps of 9 to 15 stars are slower than 31, and 95 % than 73.
+SLOW, FAST = 30.0, 60.0
 SMOOTHINGS = 60  # As many steps as this take part in one bend.
 
 
@@ -33,7 +40,7 @@ def easy_way(
     """
     steps = np.arange(len(ball))
     stops = np.unique([0, *checks, len(ball) - 1])
-    slack = np.full(len(ball), BETWEEN * radius)
+    slack = np.full(len(ball), _room(ball, radius) * radius)
     slack[stops] = AT_A_CHECK * radius
     straight = np.interp(steps, stops, ball[stops])
     way = _tightened(straight, ball, slack)
@@ -44,6 +51,13 @@ def easy_way(
     if np.isinf(slack).any():
         way = _tightened(straight, ball, slack)
     return way
+
+
+def _room(ball: np.ndarray, radius: float) -> float:
+    """How far the cursor may be from this ball between checks, in radii."""
+    usual_px = np.abs(np.diff(ball)).mean() if len(ball) > 1 else 0.0
+    speed = usual_px / radius * 1000 / STEP_MS
+    return float(np.interp(speed, (SLOW, FAST), (AT_A_CHECK, BETWEEN)))
 
 
 def _tightened(

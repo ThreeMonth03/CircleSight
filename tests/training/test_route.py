@@ -42,6 +42,17 @@ def test_it_lets_go_of_a_ball_that_is_too_fast_and_meets_it_at_the_dot():
     assert length_of(way) < 1.05 * from_dot_to_dot < 0.8 * length_of(ball)
 
 
+def test_it_stays_close_to_a_slow_ball():
+    """v10 and v11 were taught to cut the corners of every slider."""
+    corners = [0, 60, 60 + 60j, 120 + 60j]
+    slow = a_ball(corners, 1.0)
+    way = easy_way(slow, [], RADIUS, FASTEST_PX)
+    assert np.abs(way - slow).max() <= AT_A_CHECK * RADIUS + 1e-6
+    fast = a_ball(corners, 4.0)
+    way = easy_way(fast, [], RADIUS, FASTEST_PX)
+    assert np.abs(way - fast).max() > 2 * AT_A_CHECK * RADIUS
+
+
 @pytest.mark.parametrize("steps", [1, 2, 3])
 def test_the_shortest_sliders_have_a_way_too(steps):
     ball = np.linspace(0, 30, steps).astype(complex)

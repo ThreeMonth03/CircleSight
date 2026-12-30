@@ -30,11 +30,17 @@ FEWEST_LOOKS, MOST_BENT = 4, 0.02
 # one, whose fading stands still or jumps before long.
 LEAST_WAY, LEAST_WAY_HIDDEN = 0.12, 0.24
 POSSIBLE_MS = 150.0, 3000.0
-REMEMBERED, SURPRISED, OTHER_MAP = 16, 4, 0.15
-# With HD the first note of a map still has its ring, and tells this time far
-# better than all that fade. But it must not be too far away from them.
-LIKELY = 0.2
-AMID_MS = 3000.0  # A ring so soon after a note that fades is a misreading.
+# One ring tells this time fairly well, one note that fades badly. But a whole
+# song of fading notes is off by a few percent only, always to the same side.
+RINGS, FADES = 16, 200
+SURPRISED, OTHER_MAP = 4, 0.15  # So many rings in a row, so far off.
+FADES_SURPRISED, OTHER_FADES = 8, 0.2
+# With HD the first note of a map still has its ring. One that shows after so
+# many notes have faded is a misreading, unless nothing came up for long.
+SETTLED, BETWEEN_MAPS_MS = 8, 10_000.0
+LIKELY = 1.25  # A ring that is further from the fading notes is wrong.
+# A short stay leaves few looks at a ring. At this one, both count the same.
+EVEN_MS = 300.0
 
 
 @dataclass
@@ -69,23 +75,23 @@ class Pace:
 
     def __init__(self):
         self._watched: list[_Watched] = []
-        # Each with whether it was read from a ring.
-        self._stays: deque[tuple[float, bool]] = deque(maxlen=REMEMBERED)
-        self._by_ring: float | None = None  # Lasts until the next ring.
-        self._faded_ms = -np.inf  # When the last note that fades came up.
+        self._rings: deque[float] = deque(maxlen=RINGS)
+        self._fades: deque[float] = deque(maxlen=FADES)
+        self._rings_in_a_row = 0
+        self._odd_ring: float | None = None  # Perhaps of the next map.
+        self._faded_ms = np.inf  # When the last note that fades came up.
 
     @property
     def ms(self) -> float | None:
         """From the first sight of a note until it is due, once known."""
-        if not self._stays:
-            return None
-        middle = self._middle()
-        if self._by_ring and abs(middle / self._by_ring - 1) < LIKELY:
-            return self._by_ring
-        return middle
-
-    def _middle(self) -> float:
-        return float(np.median([stay for stay, _ in self._stays]))
+        if not self._fades:
+            return float(np.median(self._rings)) if self._rings else None
+        faded = float(np.median(self._fades))
+        near = [r for r in self._rings if 1 / LIKELY < r / faded < LIKELY]
+        if not near:
+            return faded
+        trust = 1 / (1 + (EVEN_MS / faded) ** 3)
+        return faded + trust * (float(np.median(near)) - faded)
 
     def add(self, now_ms: float, heads: Sequence[Detection]) -> None:
         for head in heads:
@@ -98,18 +104,15 @@ class Pace:
         ]
         for one in finished:
             self._watched.remove(one)
-            stay = _stay_of(one)
-            if stay is None or self._misread(one):
+            stay, came_ms = _stay_of(one), one.looks[0][0]
+            if one.fades:
+                self._faded_ms = came_ms
+            if stay is None:
                 continue
-            self._learn(stay, not one.fades)
-
-    def _misread(self, one: _Watched) -> bool:
-        """Whether a ring shows amid notes that fade, where none can be."""
-        came_ms = one.looks[0][0]
-        if one.fades:
-            self._faded_ms = max(self._faded_ms, came_ms)
-            return False
-        return 0 < came_ms - self._faded_ms < AMID_MS
+            if one.fades:
+                self._learn_fade(stay)
+            else:
+                self._learn_ring(stay, came_ms)
 
     def _alone(self, head: Detection, heads: Sequence[Detection]) -> bool:
         near = [
@@ -130,18 +133,42 @@ class Pace:
             _Watched(head.x, head.y, least, head.hidden, looks)
         )
 
-    def _learn(self, stay: float, by_ring: bool) -> None:
-        """Several surprises in a row mean that another map has begun."""
-        self._stays.append((stay, by_ring))
-        latest = np.array([stay for stay, _ in self._stays])[-SURPRISED:]
-        # Not against the ring: all notes that fade may tell less than it.
-        apart = latest / self._middle() - 1
-        if len(self._stays) > 2 * SURPRISED and (
-            (apart > OTHER_MAP).all() or (apart < -OTHER_MAP).all()
-        ):
-            self._stays = deque(
-                list(self._stays)[-SURPRISED:], maxlen=REMEMBERED
+    def _learn_ring(self, stay: float, came_ms: float) -> None:
+        self._rings_in_a_row += 1
+        if came_ms - self._faded_ms > BETWEEN_MAPS_MS:
+            self._begin_map()
+        if len(self._fades) >= SETTLED:
+            if self._rings_in_a_row < SURPRISED:
+                self._odd_ring = stay
+                return
+            self._begin_map()  # One without HD.
+        self._rings.append(stay)
+        if _all_differ(self._rings, SURPRISED, OTHER_MAP):
+            self._begin_map(rings=list(self._rings)[-SURPRISED:])
+
+    def _learn_fade(self, stay: float) -> None:
+        self._rings_in_a_row = 0
+        self._fades.append(stay)
+        if _all_differ(self._fades, FADES_SURPRISED, OTHER_FADES):
+            self._begin_map(
+                rings=[self._odd_ring] if self._odd_ring else [],
+                fades=list(self._fades)[-FADES_SURPRISED:],
             )
-        rings = [stay for stay, by_ring in self._stays if by_ring]
-        if rings:
-            self._by_ring = float(np.median(rings))
+
+    def _begin_map(
+        self, rings: Sequence[float] = (), fades: Sequence[float] = ()
+    ) -> None:
+        self._rings = deque(rings, maxlen=RINGS)
+        self._fades = deque(fades, maxlen=FADES)
+        self._odd_ring = None
+        if not fades:
+            self._faded_ms = np.inf
+
+
+def _all_differ(stays: Sequence[float], latest: int, share: float) -> bool:
+    """Whether the latest all lie on the same side of those before them."""
+    if len(stays) <= 2 * latest:
+        return False
+    known = list(stays)
+    apart = np.array(known[-latest:]) / np.median(known) - 1
+    return bool((apart > share).all() or (apart < -share).all())
