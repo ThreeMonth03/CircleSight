@@ -14,6 +14,7 @@ from osu_vision.datasets.beatmap import (
 from osu_vision.datasets.clips import WanderingCursor, sample_clips
 from osu_vision.datasets.patterns import (
     BESIDE_PX,
+    COIL_PX,
     FAMILIES,
     HARD,
     blanket,
@@ -74,7 +75,19 @@ def test_the_next_note_of_a_chain_lies_where_the_ball_arrives():
         )
         if before.kind == SLIDER
     ]
-    assert np.mean(np.array(away) < BESIDE_PX + 1) > 0.7
+    assert np.mean(np.array(away) < max(BESIDE_PX, 2 * COIL_PX[1])) > 0.7
+
+
+def test_short_sliders_of_a_chain_leave_as_long_a_rest_as_real_ones():
+    """A quarter of a beat, then three: the next note comes up meanwhile."""
+    chart = practice_chart("chain", np.random.default_rng(4), 200)
+    rests = {
+        round((after.start_ms - slider.end_ms) / lasts)
+        for slider, after in pairwise(chart.objects)
+        if slider.kind == SLIDER
+        and (lasts := slider.end_ms - slider.start_ms) < 150
+    }
+    assert {1, 2, 3} <= rests
 
 
 def test_a_pile_stays_on_one_spot_without_the_usual_shift():
