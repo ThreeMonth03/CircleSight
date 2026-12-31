@@ -16,9 +16,9 @@ RUNS = ROOT / "artifacts/runs"
 CHECKPOINTS = ROOT / "artifacts/checkpoints"
 BOT_SETTINGS = ROOT / "artifacts/bot.json"
 
-DETECTOR = MODELS / "detector_v19.pt"
-RINGS = MODELS / "rings_v7.pt"
-PLAYER = MODELS / "player_v12.pt"
+DETECTOR = MODELS / "detector_v21.pt"
+RINGS = MODELS / "rings_v12.pt"
+PLAYER = MODELS / "player_v13.pt"
 
 
 def in_project(path: Path) -> str:
