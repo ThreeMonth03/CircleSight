@@ -31,13 +31,14 @@ class Skin:
     glass: bool = True  # The fill lets what lies below shine through.
     outline: float = 230.0
     tinted_outline: bool = False
-    thickness: float = 0.11
+    thickness: float = 0.118
     approach_thickness: float = 0.07
     # The slider border lies between these radii; the body is lit inside.
-    # From `LegacySliderBody` of the game: 59 / 64, and 1 - 0.1875.
-    border: tuple[float, float] = (0.922, 0.8125)
-    shade: int = 6
-    glow: int = 38
+    # From `LegacySliderBody` of the game: 59 / 64, and 1 - 0.1875. As it
+    # draws them smooth, recordings show a little less of the outside.
+    border: tuple[float, float] = (0.907, 0.81)
+    shade: int = 0  # At the border and, on top of it, along the middle.
+    glow: int = 45
     tinted_body: bool = False
     digit_size: float = 0.75  # 0 hides the numbers.
     lights: bool = False  # Coloured rings that hits leave behind.
@@ -118,7 +119,7 @@ def _skin(rng: np.random.Generator) -> Skin:
         thickness=rng.uniform(0.06, 0.26),
         approach_thickness=rng.uniform(0.04, 0.16),
         border=(edge, edge - rng.uniform(0.05, 0.2)),
-        shade=int(rng.integers(3, 50)),
+        shade=int(rng.integers(0, 50)),
         glow=int(rng.integers(0, 60)),
         tinted_body=rng.random() < 0.25,
         digit_size=(rng.random() < 0.85) * rng.uniform(0.6, 1.1),

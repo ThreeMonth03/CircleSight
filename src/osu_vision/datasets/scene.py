@@ -20,8 +20,9 @@ from osu_vision.datasets.style import HIDDEN_IN, OSU_CENTRE, Style
 from osu_vision.frame import WAY_PX, ring_radius
 
 VISIBLE_ALPHA = 0.35
-# Measured on lab recordings: where the hit circle outline sits, in radii.
-OUTLINE_RATIO = 0.858
+# Where the outline of a circle sits, in radii: fitted to recordings, as the
+# `thickness` of the lab skin is.
+OUTLINE_RATIO = 0.866
 AFTER_MS = effects.LIGHT_MS / 0.75  # With HT things stay longer.
 THINNEST_PX = 0.8
 ARROW_SIZE = 0.28  # In radii.
@@ -268,24 +269,16 @@ class Painter:
     def _body(self, shown, pixels, alpha):
         """A border around a dark body that is lighter along its middle."""
         skin, dim = self.skin, self._dim(shown)
-        line, outer = drawing.fixed_line(pixels), self.style.radius
-        layers = [(skin.border[0], self._outline(shown))]
-        for share, glow in ((1, 0.0), (0.6, 0.4), (0.25, 0.9)):
-            level = (skin.shade + skin.glow * glow) * dim
-            tone = (int(level),) * 3
-            if skin.tinted_body:
-                tone = self._colour(shown, (0.2 + 0.2 * glow) * dim)
-            layers.append((skin.border[1] * share, tone))
-
-        def draw(canvas):
-            for width, colour in layers:
-                thick = max(1, round(2 * width * outer))
-                smooth, shift = cv2.LINE_AA, drawing.SHIFT
-                cv2.polylines(
-                    canvas, [line], False, colour, thick, smooth, shift
-                )
-
-        drawing.blend(self.image, draw, alpha)
+        border = [share * self.style.radius for share in skin.border]
+        middle, rim = (skin.shade + skin.glow) * dim, skin.shade * dim
+        tones = (middle,) * 3, (rim,) * 3
+        if skin.tinted_body:
+            tones = (
+                self._colour(shown, 0.4 * dim),
+                self._colour(shown, 0.2 * dim),
+            )
+        colour = self._outline(shown)
+        drawing.tube(self.image, pixels, border, colour, *tones, alpha)
 
     def _reverse_arrow(self, pixels, alpha):
         tip, size = pixels[-1], ARROW_SIZE * self.style.radius
