@@ -37,6 +37,9 @@ STRIDE = 2  # Frame pixels per cell; stream notes can be 5 pixels apart.
 # Notes of a stack are 1 or 2 pixels apart, too close for peaks of their own.
 # The later ones move aside to a free cell, and their offsets point back.
 FREE_CELLS, MOST_MOVES = 2, 4
+# Middles of notes may lie off-screen by this much of their radius: enough of
+# them shows then, and the cursor can still hit them from the edge.
+BEYOND_EDGE = 0.7
 CROWD_WEIGHT = 4  # Few notes are stacked, and they are the hard ones.
 # Notes of a tight stream lie 2 to 4 cells apart. Wide peaks would run into
 # each other there, and the network would take three notes for two.
@@ -134,9 +137,17 @@ class Labels:
 
     def ignore_head(self, point):
         """The object is there, but too faint to demand an answer."""
-        cell = self._cell(point)
+        cell = self._cell_of_note(point)
         if cell:
             self.weight[HEAD][_around(cell, 3)] = 0
+
+    def _cell_of_note(self, point) -> tuple[int, int] | None:
+        """The cell of a note, at the edge if its middle is just beyond."""
+        point = np.asarray(point, np.float64)
+        closest = np.clip(point, 0, (WIDTH - 1, HEIGHT - 1))
+        beyond = np.hypot(*(point - closest))
+        within = beyond <= BEYOND_EDGE * self._radius
+        return self._cell(closest if within else point)
 
     def _free_cell(self, point) -> tuple[int, int] | None:
         """The cell of a head, or the next free one if others are close.
@@ -144,7 +155,7 @@ class Labels:
         It moves away from the note it covers, so the picture alone tells
         the network where to put each one.
         """
-        own = self._cell(point)
+        own = self._cell_of_note(point)
         if own is None:
             return None
         cell, point = np.array(own), np.asarray(point, np.float64)

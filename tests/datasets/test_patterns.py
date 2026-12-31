@@ -11,12 +11,21 @@ from osu_vision.datasets.beatmap import (
     Chart,
     HitObject,
 )
-from osu_vision.datasets.clips import sample_clips
+from osu_vision.datasets.clips import (
+    NEW,
+    WanderingCursor,
+    covered_clips,
+    sample_clips,
+)
 from osu_vision.datasets.patterns import (
+    BESIDE_PX,
+    COIL_PX,
     FAMILIES,
     HARD,
+    Writer,
     blanket,
     practice_chart,
+    whips,
     with_dots,
     with_doubles,
     with_spinner,
@@ -26,7 +35,7 @@ from osu_vision.datasets.stacking import (
     stack_heights,
     stacked,
 )
-from osu_vision.frame import HEAD, HEIGHT, WIDTH
+from osu_vision.frame import APPROACH, HEAD, HEIGHT, WIDTH
 
 
 def gaps(family):
@@ -62,6 +71,42 @@ def test_families_differ_the_way_their_names_say():
     assert len(np.unique(tech_beats.round(2))) > len(
         np.unique(stream_beats.round(2))
     )
+
+
+def test_the_next_note_of_a_chain_lies_where_the_ball_arrives():
+    chart = practice_chart("chain", np.random.default_rng(4), 60)
+    away = [
+        np.hypot(*(np.array([after.x, after.y]) - before.position_at(1e9)))
+        for before, after in zip(
+            chart.objects, chart.objects[1:], strict=False
+        )
+        if before.kind == SLIDER
+    ]
+    assert np.mean(np.array(away) < max(BESIDE_PX, 2 * COIL_PX[1])) > 0.7
+
+
+def test_short_sliders_of_a_chain_leave_as_long_a_rest_as_real_ones():
+    """A quarter of a beat, then three: the next note comes up meanwhile."""
+    chart = practice_chart("chain", np.random.default_rng(4), 200)
+    rests = {
+        round((after.start_ms - slider.end_ms) / lasts)
+        for slider, after in pairwise(chart.objects)
+        if slider.kind == SLIDER
+        and (lasts := slider.end_ms - slider.start_ms) < 150
+    }
+    assert {1, 2, 3} <= rests
+
+
+def test_whips_start_on_one_spot_and_are_too_fast_to_follow():
+    w = Writer(np.random.default_rng(3), HARD)
+    whips(w)
+    heads = np.array([(slider.x, slider.y) for slider in w.objects])
+    assert len(heads) >= 4
+    assert np.ptp(heads, axis=0).max() < 1
+    for slider, after in pairwise(w.objects):
+        assert slider.end_ms <= after.start_ms
+        far = np.hypot(*(slider.path - heads[0]).T).max()
+        assert far > 80
 
 
 def test_a_pile_stays_on_one_spot_without_the_usual_shift():
@@ -196,6 +241,21 @@ def test_notes_far_apart_in_time_do_not_stack():
     assert stack_heights(chart_of(*notes)) == [0, 0]
 
 
+def test_practice_shows_cursors_of_many_sizes():
+    rng, nowhere = np.random.default_rng(2), np.empty((0, 2))
+    sizes = []
+    for _ in range(60):
+        cursor = WanderingCursor(rng, nowhere)
+        cursor.point = np.array([WIDTH, HEIGHT]) / 2
+        image = np.zeros((HEIGHT, WIDTH, 3), np.uint8)
+        cursor.draw(image, 0.0)
+        if cursor.visible:
+            rows = np.flatnonzero(image.max((1, 2)) > 128)
+            sizes.append(rows[-1] - rows[0] + 1)
+    assert min(sizes) < 0.5 * np.median(sizes)
+    assert max(sizes) > 1.3 * np.median(sizes)
+
+
 def test_clips_join_three_frames_and_mostly_show_targets():
     clips = list(sample_clips([], 150, np.random.default_rng(1)))
     assert {clip.pixels.shape for clip in clips} == {(HEIGHT, WIDTH, 9)}
@@ -233,7 +293,7 @@ def test_double_taps_come_up_among_the_notes_that_were_there():
         assert times == sorted(times)
         for first, second in pairwise(chart.objects):
             if id(second) not in kept:
-                assert 10 <= second.start_ms - first.start_ms <= 35
+                assert 1 <= second.start_ms - first.start_ms <= 35
                 far = np.hypot(second.x - first.x, second.y - first.y)
                 apart.append(far / chart.radius)
     assert len(apart) > 100
@@ -255,3 +315,23 @@ def test_every_slider_that_is_long_enough_gets_dots_and_nothing_else_changes():
             assert new.dots_ms
             dotted += 1
     assert dotted
+
+
+def test_a_landing_has_nothing_else_beside_the_slider_and_its_note():
+    """Else hundreds of thousands of notes are not enough to learn it."""
+    chart = practice_chart("landing", np.random.default_rng(6), 60)
+    pairs = list(zip(chart.objects[::2], chart.objects[1::2], strict=False))
+    assert len(pairs) > 20
+    for slider, note in pairs:
+        ends = slider.position_at(slider.end_ms)
+        assert np.hypot(note.x - ends[0], note.y - ends[1]) < 1
+        assert 44 < note.start_ms - slider.end_ms < 256
+
+
+def test_covered_clips_show_notes_that_have_just_come_up():
+    """These moments are so rare that they have to be asked for."""
+    fresh = 0
+    for clip in covered_clips(60, np.random.default_rng(2)):
+        heads = clip.labels.target[:, clip.labels.target[HEAD] == 1]
+        fresh += bool((heads[APPROACH] > NEW[0]).any())
+    assert fresh > 40

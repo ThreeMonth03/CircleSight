@@ -8,12 +8,18 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
-from itertools import islice
+from itertools import islice, pairwise
 
 import numpy as np
 
 from osu_vision.datasets import drawing
-from osu_vision.datasets.beatmap import CIRCLE, SPINNER, Chart
+from osu_vision.datasets.beatmap import (
+    CIRCLE,
+    SLIDER,
+    SPINNER,
+    Chart,
+    HitObject,
+)
 from osu_vision.datasets.interface import Interface, render_menu
 from osu_vision.datasets.labels import Labels
 from osu_vision.datasets.mods import SPEEDS, at_speed
@@ -32,7 +38,7 @@ from osu_vision.datasets.scene import (
     label_moment,
 )
 from osu_vision.datasets.stacking import perhaps_unshifted, stacked
-from osu_vision.datasets.style import Style, fit_chart, sample_style
+from osu_vision.datasets.style import Skin, Style, fit_chart, sample_style
 from osu_vision.datasets.verdicts import GREAT, MEH, MISS, OK
 from osu_vision.frame import HEIGHT, HISTORY_LAGS_MS, WIDTH
 
@@ -40,25 +46,48 @@ MENU_SHARE, REAL_CHART_SHARE = 0.06, 0.4
 LIGHT_SHARE, LIGHT_RADIUS = 0.12, (74.0, 135.0)  # The FL mod.
 POOR_SHARE = 0.4  # Pictures of a game that goes badly.
 BREAK_SHARE = 0.06  # Moments with an empty field and only the cursor.
+# Charts drawn so far aside that notes lie across the edge of the picture.
+ASIDE_SHARE, ASIDE_PX = 0.1, 80.0
+# Other players have other cursors, and the game can scale them with the
+# circles: then they are a quarter as large at CS 10 as at CS 4.
+OTHER_CURSORS, CURSOR_SIZES = 0.5, (0.25, 1.7)
 SPINNER_SHARE = 0.1  # Charts that get one, on top of those that have some.
 DOTTED_SHARE = 0.6  # Charts whose sliders all get dots: most are too short.
 # Crowded charts are the hard ones, so they are drawn more often.
 FAMILY_SHARES = {
-    "jump": 0.05,
-    "stream": 0.09,
+    "jump": 0.04,
+    "stream": 0.08,
     "pair": 0.07,
-    "tech": 0.08,
-    "stack": 0.10,
+    "tech": 0.07,
+    "stack": 0.08,
     "pile": 0.05,
     "uneven pile": 0.03,
-    "heap": 0.07,
+    "heap": 0.06,
     "slider pile": 0.04,
-    "slider": 0.09,
+    "slider": 0.07,
+    "chain": 0.10,
     "extreme slider": 0.06,
     "maze": 0.08,
-    "overlap": 0.12,
+    "overlap": 0.10,
     "mixed": 0.07,
 }
+# Where the cursor follows a ball it is on it, give or take some pixels.
+HELD_SHARE, HELD_PX, HELD_LAG_MS = 0.7, 5.0, 10.0
+# Where notes come up on sliders that still show. That passes so quickly that
+# by chance only one note in seven thousand is seen like this.
+# Most show little else, since among many notes it is learned very slowly.
+COVERED_SHARES = {
+    "landing": 0.6,
+    "chain": 0.2,
+    "slider pile": 0.07,
+    "heap": 0.06,
+    "overlap": 0.07,
+}
+NEW, COVERED_HIDDEN = (0.45, 0.95), 0.85  # Of its time on the screen, left.
+PLAIN_SHARE = 0.5  # With the skin of the lab on black, as in most plays.
+# With HD they were misread only where notes stay for about 300 ms, as at AR10
+# with DT. Notes that stay 450 ms were never misread.
+BRIEF_SHARE, BRIEF_MS = 0.7, (270.0, 450.0)
 MOMENTS_PER_CHART = 5
 SECONDS_PER_CHART = 8.0
 
@@ -82,6 +111,13 @@ class WanderingCursor:
         # Pixels per ms. In breaks it rests, and must not look like a note.
         self.velocity = rng.normal(0, 0.35, 2) * (rng.random() < 0.75)
         self.trail_ms = rng.uniform(10, 45)
+        self.size, self.glow = 1.0, drawing.CYAN
+        if rng.random() < OTHER_CURSORS:
+            self.size = float(np.exp(rng.uniform(*np.log(CURSOR_SIZES))))
+            self.glow = tuple(rng.integers(20, 256, 3).tolist())
+
+    def hold(self, ball: np.ndarray, velocity: np.ndarray) -> None:
+        self.point, self.velocity = ball, velocity
 
     def at(self, lag_ms: float) -> np.ndarray:
         return self.point - self.velocity * lag_ms
@@ -90,7 +126,7 @@ class WanderingCursor:
         if self.visible:
             point = self.at(lag_ms)
             before = point - self.velocity * self.trail_ms
-            drawing.cursor(image, point, before)
+            drawing.cursor(image, point, before, self.size, self.glow)
 
 
 def sample_lags(rng: np.random.Generator) -> list[float]:
@@ -159,6 +195,20 @@ def sample_play(timeline: Timeline, rng: np.random.Generator) -> Play:
     return play
 
 
+def _comes_up_on_slider(chart: Chart) -> list[HitObject]:
+    """Notes that appear where the slider before them ends or began."""
+    found = []
+    for before, note in pairwise(chart.objects):
+        shows = before.end_ms > note.start_ms - chart.preempt_ms
+        if before.kind != SLIDER or note.kind == SPINNER or not shows:
+            continue
+        ends = [before.position_at(before.end_ms), (before.x, before.y)]
+        away = np.hypot(*(np.array(ends) - (note.x, note.y)).T)
+        if away.min() < chart.radius:
+            found.append(note)
+    return found
+
+
 def _moment(timeline: Timeline, style: Style, rng) -> float:
     objects = timeline.chart.objects
     if rng.random() < BREAK_SHARE:
@@ -173,13 +223,36 @@ def _moment(timeline: Timeline, style: Style, rng) -> float:
     return anchor.start_ms - rng.uniform(-60, style.preempt * 0.9)
 
 
-def chart_clip(timeline: Timeline, style: Style, rng) -> Clip:
-    now, play = _moment(timeline, style, rng), sample_play(timeline, rng)
+def _held_ball(
+    timeline: Timeline, style: Style, play: Play, now: float
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """The place and the pixels per ms of a ball that is being followed."""
+    for shown in timeline.going_on(now):
+        if shown.obj.kind == SLIDER and shown.index in play.followed:
+            here, before = (
+                style.to_pixels(shown.obj.position_at(at_ms))
+                for at_ms in (now, now - HELD_LAG_MS)
+            )
+            return here, (here - before) / HELD_LAG_MS
+    return None
+
+
+def chart_clip(
+    timeline: Timeline, style: Style, rng, now: float | None = None
+) -> Clip:
+    """One picture with its past, at a moment that is drawn unless given."""
+    if now is None:
+        now = _moment(timeline, style, rng)
+    play = sample_play(timeline, rng)
     spots = [
         style.to_pixels((shown.obj.x, shown.obj.y))
         for shown in timeline.near(now, style.preempt)
     ]
     interface, cursor = Interface(rng), WanderingCursor(rng, np.array(spots))
+    held = _held_ball(timeline, style, play, now)
+    if held and rng.random() < HELD_SHARE:
+        ball, velocity = held
+        cursor.hold(ball + rng.normal(0, HELD_PX, 2), velocity)
     light = 0.0
     if rng.random() < LIGHT_SHARE:
         light = style.scale * rng.uniform(*LIGHT_RADIUS)
@@ -207,6 +280,37 @@ def sample_clips(
     return islice(_endless_clips(charts, rng), count)
 
 
+def covered_clips(count: int, rng: np.random.Generator) -> Iterator[Clip]:
+    """Only moments when a note has just come up on a slider, mostly with HD.
+
+    The border of the slider darkens where that of the note lights up, so in
+    all they look like one note that is about to be due.
+    """
+    return islice(_endless_covered(rng), count)
+
+
+def _endless_covered(rng: np.random.Generator) -> Iterator[Clip]:
+    while True:
+        style = replace(
+            sample_style(rng), hidden=rng.random() < COVERED_HIDDEN
+        )
+        if rng.random() < BRIEF_SHARE:
+            stay_ms = rng.uniform(*BRIEF_MS)
+            style = replace(style, preempt=stay_ms, rate=SPEEDS["DT"])
+        if rng.random() < PLAIN_SHARE:
+            dark = np.zeros_like(style.background)
+            style = replace(style, skin=Skin(), background=dark)
+        families, shares = zip(*COVERED_SHARES.items(), strict=True)
+        family = str(rng.choice(families, p=shares))
+        chart = practice_chart(family, rng, SECONDS_PER_CHART, HARD)
+        timeline = Timeline(stacked(fit_chart(chart, style)))
+        notes = _comes_up_on_slider(timeline.chart)
+        for _ in range(MOMENTS_PER_CHART if notes else 0):
+            note = notes[rng.integers(len(notes))]
+            now = note.start_ms - rng.uniform(*NEW) * style.preempt
+            yield chart_clip(timeline, style, rng, now)
+
+
 def _endless_clips(
     charts: list[Chart], rng: np.random.Generator
 ) -> Iterator[Clip]:
@@ -216,6 +320,9 @@ def _endless_clips(
                 yield menu_clip(rng)
             continue
         style = sample_style(rng)
+        if rng.random() < ASIDE_SHARE:
+            aside = rng.uniform(-ASIDE_PX, ASIDE_PX, 2)
+            style = replace(style, shift=style.shift + aside)
         timeline = Timeline(sample_chart(charts, style, rng))
         for _ in range(MOMENTS_PER_CHART):
             yield chart_clip(timeline, style, rng)

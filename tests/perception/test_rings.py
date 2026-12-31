@@ -141,6 +141,36 @@ def test_a_wrong_size_from_the_start_is_given_up():
     assert note.radius == pytest.approx(RADIUS, rel=0.03)
 
 
+@pytest.mark.parametrize("alone", [False, True])
+def test_a_cursor_that_passes_for_a_small_note_spoils_nothing(alone):
+    """In a real Glacierfall it halved the size, and with it the readings."""
+    eye, image = RingEye(brightest), ring_image((140, 110, 0.4))
+    note, cursor = head(140, 110, 0.3), Detection(60, 60, 0.9, 0.5, radius=5)
+    for _ in range(30):
+        eye.look([note], image)
+    if alone:
+        eye.look([cursor], image)
+    ((told),) = eye.look([cursor, note], image)
+    assert (told.x, told.y) == (140, 110)
+    assert told.approach == pytest.approx(0.4, abs=0.02)
+    assert told.radius == pytest.approx(RADIUS, rel=0.03)
+
+
+def test_the_size_is_forgotten_when_another_map_begins():
+    eye, large = RingEye(brightest), 1.5 * RADIUS
+    for _ in range(30):
+        eye.look([head(140, 110, 0.3)], ring_image((140, 110, 0.4)))
+    image = ring_image((60, 60, 0.2), (140, 110, 0.4), radius=large)
+    notes = [
+        Detection(x, y, 0.9, 0.5, radius=large)
+        for x, y in ((60, 60), (140, 110))
+    ]
+    for now in range(0, 300, 16):
+        told = eye.look(notes, image, now_ms=float(now))
+        readings = sorted(note.approach for note in told)
+        assert readings == pytest.approx([0.2, 0.4], abs=0.03)
+
+
 def test_one_ring_asked_for_twice_stays_one_note():
     image = ring_image((140, 110, 0.4))
     twice = [head(140, 110, 0.41), head(141, 110, 0.6)]

@@ -45,6 +45,10 @@ RING_DOUBTS, FADED_DOUBTS = (0.006, 0.036), (0.02, 0.05)  # Sure, unsure.
 # Measured edges until the size counts as known, and how far the detector may
 # disagree with it. The network learned to cope with 12 percent.
 FEWEST_SIZES, SIZE_LIMIT = 20, 0.1
+# A head whose size is this far off the known one is no note, as the cursor
+# passes for a small one at times. When only such heads are there for so long,
+# another map has begun.
+ODD_SIZE, ANOTHER_MAP_MS = 0.3, 100.0
 # So many of the latest notes tell whether HD is on, and that takes a few of
 # them: a picture behind the playfield can pass for one or two.
 LATEST, FEWEST_FADED = 8, 4
@@ -178,11 +182,12 @@ class RingEye:
     def __init__(self, read: RingReader):
         self._read = read
         self._sizes: deque[float] = deque(maxlen=300)  # In frame pixels.
+        self._strange_ms: float | None = None  # Since when no head fits.
         self._latest: deque[Detection] = deque(maxlen=LATEST)
         self._circles = BallCircles()
 
-    def _known(self, typical: float) -> float | None:
-        """The remembered size, unless the detector sees another one.
+    def _known(self, heads: list[Detection], now_ms: float) -> float | None:
+        """The remembered size, unless the detector sees only other ones.
 
         A wrong size makes the wrong lines look like edges, so without this
         doubt a bad start would confirm itself for ever.
@@ -190,10 +195,15 @@ class RingEye:
         if len(self._sizes) < FEWEST_SIZES:
             return None
         known = float(np.median(self._sizes))
-        if abs(known / typical - 1) > SIZE_LIMIT:
+        if any(abs(head.radius / known - 1) < SIZE_LIMIT for head in heads):
+            self._strange_ms = None
+            return known
+        if self._strange_ms is None:
+            self._strange_ms = now_ms
+        elif now_ms - self._strange_ms > ANOTHER_MAP_MS:
             self._sizes.clear()
-            return None
-        return known
+            self._strange_ms = None
+        return None
 
     def _hd_is_on(self, heads: list[Detection]) -> bool:
         """Whether notes have no rings, by the latest away from any ball."""
@@ -239,9 +249,14 @@ class RingEye:
             ]
         if not heads:
             return heads
-        typical = float(np.median([head.radius for head in heads]))
-        known = self._known(typical)
-        assumed = known or typical
+        known = self._known(heads, now_ms)
+        if known:
+            heads = [
+                head
+                for head in heads
+                if abs(head.radius / known - 1) < ODD_SIZE
+            ]
+        assumed = known or float(np.median([head.radius for head in heads]))
         places = [(head.x, head.y) for head in heads]
         pictures = unroll(pixels, places, assumed)
         answers = self._read(pictures)
