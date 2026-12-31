@@ -77,6 +77,9 @@ HELD_SHARE, HELD_PX, HELD_LAG_MS = 0.7, 5.0, 10.0
 # by chance only one note in seven thousand is seen like this.
 COVERED_FAMILIES = "chain", "chain", "slider pile", "heap", "overlap"
 NEW, COVERED_HIDDEN = (0.62, 0.95), 0.85  # Of its time on the screen, left.
+# With HD they were misread only where notes stay for about 300 ms, as at AR10
+# with DT. Notes that stay 450 ms were never misread.
+BRIEF_SHARE, BRIEF_MS = 0.7, (270.0, 450.0)
 MOMENTS_PER_CHART = 5
 SECONDS_PER_CHART = 8.0
 
@@ -283,6 +286,9 @@ def _endless_covered(rng: np.random.Generator) -> Iterator[Clip]:
         style = replace(
             sample_style(rng), hidden=rng.random() < COVERED_HIDDEN
         )
+        if rng.random() < BRIEF_SHARE:
+            stay_ms = rng.uniform(*BRIEF_MS)
+            style = replace(style, preempt=stay_ms, rate=SPEEDS["DT"])
         family = str(rng.choice(COVERED_FAMILIES))
         chart = practice_chart(family, rng, SECONDS_PER_CHART, HARD)
         timeline = Timeline(stacked(fit_chart(chart, style)))
