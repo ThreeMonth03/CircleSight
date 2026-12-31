@@ -8,12 +8,18 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
-from itertools import islice
+from itertools import islice, pairwise
 
 import numpy as np
 
 from osu_vision.datasets import drawing
-from osu_vision.datasets.beatmap import CIRCLE, SLIDER, SPINNER, Chart
+from osu_vision.datasets.beatmap import (
+    CIRCLE,
+    SLIDER,
+    SPINNER,
+    Chart,
+    HitObject,
+)
 from osu_vision.datasets.interface import Interface, render_menu
 from osu_vision.datasets.labels import Labels
 from osu_vision.datasets.mods import SPEEDS, at_speed
@@ -67,6 +73,10 @@ FAMILY_SHARES = {
 }
 # Where the cursor follows a ball it is on it, give or take some pixels.
 HELD_SHARE, HELD_PX, HELD_LAG_MS = 0.7, 5.0, 10.0
+# Where notes come up on sliders that still show. That passes so quickly that
+# by chance only one note in seven thousand is seen like this.
+COVERED_FAMILIES = "chain", "chain", "slider pile", "heap", "overlap"
+NEW, COVERED_HIDDEN = (0.62, 0.95), 0.85  # Of its time on the screen, left.
 MOMENTS_PER_CHART = 5
 SECONDS_PER_CHART = 8.0
 
@@ -174,6 +184,20 @@ def sample_play(timeline: Timeline, rng: np.random.Generator) -> Play:
     return play
 
 
+def _comes_up_on_slider(chart: Chart) -> list[HitObject]:
+    """Notes that appear where the slider before them ends or began."""
+    found = []
+    for before, note in pairwise(chart.objects):
+        shows = before.end_ms > note.start_ms - chart.preempt_ms
+        if before.kind != SLIDER or note.kind == SPINNER or not shows:
+            continue
+        ends = [before.position_at(before.end_ms), (before.x, before.y)]
+        away = np.hypot(*(np.array(ends) - (note.x, note.y)).T)
+        if away.min() < chart.radius:
+            found.append(note)
+    return found
+
+
 def _moment(timeline: Timeline, style: Style, rng) -> float:
     objects = timeline.chart.objects
     if rng.random() < BREAK_SHARE:
@@ -202,8 +226,13 @@ def _held_ball(
     return None
 
 
-def chart_clip(timeline: Timeline, style: Style, rng) -> Clip:
-    now, play = _moment(timeline, style, rng), sample_play(timeline, rng)
+def chart_clip(
+    timeline: Timeline, style: Style, rng, now: float | None = None
+) -> Clip:
+    """One picture with its past, at a moment that is drawn unless given."""
+    if now is None:
+        now = _moment(timeline, style, rng)
+    play = sample_play(timeline, rng)
     spots = [
         style.to_pixels((shown.obj.x, shown.obj.y))
         for shown in timeline.near(now, style.preempt)
@@ -238,6 +267,30 @@ def sample_clips(
 ) -> Iterator[Clip]:
     """One after the other, since many of them together are large."""
     return islice(_endless_clips(charts, rng), count)
+
+
+def covered_clips(count: int, rng: np.random.Generator) -> Iterator[Clip]:
+    """Only moments when a note has just come up on a slider, mostly with HD.
+
+    The border of the slider darkens where that of the note lights up, so in
+    all they look like one note that is about to be due.
+    """
+    return islice(_endless_covered(rng), count)
+
+
+def _endless_covered(rng: np.random.Generator) -> Iterator[Clip]:
+    while True:
+        style = replace(
+            sample_style(rng), hidden=rng.random() < COVERED_HIDDEN
+        )
+        family = str(rng.choice(COVERED_FAMILIES))
+        chart = practice_chart(family, rng, SECONDS_PER_CHART, HARD)
+        timeline = Timeline(stacked(fit_chart(chart, style)))
+        notes = _comes_up_on_slider(timeline.chart)
+        for _ in range(MOMENTS_PER_CHART if notes else 0):
+            note = notes[rng.integers(len(notes))]
+            now = note.start_ms - rng.uniform(*NEW) * style.preempt
+            yield chart_clip(timeline, style, rng, now)
 
 
 def _endless_clips(

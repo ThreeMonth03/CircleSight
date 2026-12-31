@@ -8,7 +8,7 @@ The final weight average is saved without checkpoint selection.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import asdict, dataclass, field
 from functools import partial
 from pathlib import Path
@@ -19,6 +19,7 @@ import torch
 from osu_vision.datasets.autolabel import hide_cursor, load_recording
 from osu_vision.datasets.clips import (
     SECONDS_PER_CHART,
+    Clip,
     WanderingCursor,
     sample_clips,
 )
@@ -85,7 +86,12 @@ class Settings:
 def render_chunk(job: tuple[str, int, int]) -> Arrays:
     part, count, seed = job
     rng = np.random.default_rng(seed)
-    clips = sample_clips(draw(part, CHARTS_PER_CHUNK, rng), count, rng)
+    charts = draw(part, CHARTS_PER_CHUNK, rng)
+    return arrays_of(sample_clips(charts, count, rng), count)
+
+
+def arrays_of(clips: Iterable[Clip], count: int) -> Arrays:
+    """So many clips as pictures, targets and weights."""
     arrays = _room_for(count, 3 * len(HISTORY_LAGS_MS))
     for place, clip in enumerate(clips):
         labels = clip.labels

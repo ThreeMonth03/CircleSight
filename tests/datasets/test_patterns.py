@@ -11,7 +11,12 @@ from osu_vision.datasets.beatmap import (
     Chart,
     HitObject,
 )
-from osu_vision.datasets.clips import WanderingCursor, sample_clips
+from osu_vision.datasets.clips import (
+    NEW,
+    WanderingCursor,
+    covered_clips,
+    sample_clips,
+)
 from osu_vision.datasets.patterns import (
     BESIDE_PX,
     COIL_PX,
@@ -30,7 +35,7 @@ from osu_vision.datasets.stacking import (
     stack_heights,
     stacked,
 )
-from osu_vision.frame import HEAD, HEIGHT, WIDTH
+from osu_vision.frame import APPROACH, HEAD, HEIGHT, WIDTH
 
 
 def gaps(family):
@@ -310,3 +315,12 @@ def test_every_slider_that_is_long_enough_gets_dots_and_nothing_else_changes():
             assert new.dots_ms
             dotted += 1
     assert dotted
+
+
+def test_covered_clips_show_notes_that_have_just_come_up():
+    """These moments are so rare that they have to be asked for."""
+    fresh = 0
+    for clip in covered_clips(60, np.random.default_rng(2)):
+        heads = clip.labels.target[:, clip.labels.target[HEAD] == 1]
+        fresh += bool((heads[APPROACH] > NEW[0]).any())
+    assert fresh > 40
