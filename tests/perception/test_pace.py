@@ -120,3 +120,21 @@ def test_a_wrong_first_ring_is_dropped_once_notes_have_faded():
     then = watch(pace, 1130.0, 2, then)
     watch(pace, 440.0, 6, then, hidden=True)
     assert pace.ms == pytest.approx(450.0, rel=0.04)
+
+
+def test_a_note_hidden_for_a_moment_tells_most_by_its_longer_part():
+    """In ChallengeR with HD at AR 5 the first ring was lost for a while.
+
+    What was seen before read 17 % short. The player believed the middle of
+    both parts, and pressed the whole song 30 ms early.
+    """
+    pace = Pace()
+    for age in np.arange(120, 330, 16.0):
+        ring = Detection(27, 48, 1.0, 0.99 - age / 1000)
+        pace.add(age, [ring])
+    pace.add(400, [])
+    for age in np.arange(650, 1200, 16.0):
+        ring = Detection(27, 48, 1.0, 1 - age / 1200)
+        pace.add(age, [ring])
+    watch(pace, 1160.0, 20, 1200.0, hidden=True)
+    assert pace.ms == pytest.approx(1200.0, rel=0.02)

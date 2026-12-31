@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 import numpy as np
 
@@ -56,11 +57,30 @@ class _Watched:
         return np.hypot(self.x - head.x, self.y - head.y) < within_px
 
 
+class _Ring(NamedTuple):
+    stay_ms: float
+    way: float  # How much of the approach was seen.
+
+
+def _middle(rings: Sequence[_Ring]) -> float:
+    """The median, where a ring that was seen for longer counts for more.
+
+    Something may hide the first note for a moment. It is then followed twice,
+    and the shorter part can read 17 % off.
+    """
+    ordered = sorted(rings)
+    weights = np.cumsum([ring.way**2 for ring in ordered])
+    return ordered[int(np.searchsorted(weights, weights[-1] / 2))].stay_ms
+
+
+def _way_of(one: _Watched) -> float:
+    return one.looks[0][1] - one.looks[-1][1]
+
+
 def _stay_of(one: _Watched) -> float | None:
     """The whole time that a note stays, if its looks lie on a line."""
     times, approaches = np.array(one.looks).T
-    way = approaches[0] - approaches[-1]
-    if len(times) < FEWEST_LOOKS or way < one.least_way:
+    if len(times) < FEWEST_LOOKS or _way_of(one) < one.least_way:
         return None
     times = times - times[0]
     slope, start = np.polyfit(times, approaches, 1)
@@ -76,24 +96,28 @@ class Pace:
 
     def __init__(self):
         self._watched: list[_Watched] = []
-        self._rings: deque[float] = deque(maxlen=RINGS)
+        self._rings: deque[_Ring] = deque(maxlen=RINGS)
         self._fades: deque[float] = deque(maxlen=FADES)
         self._circles = BallCircles()
         self._rings_in_a_row = 0
-        self._odd_ring: float | None = None  # Perhaps of the next map.
+        self._odd_ring: _Ring | None = None  # Perhaps of the next map.
         self._faded_ms = np.inf  # When the last note that fades came up.
 
     @property
     def ms(self) -> float | None:
         """From the first sight of a note until it is due, once known."""
         if not self._fades:
-            return float(np.median(self._rings)) if self._rings else None
+            return _middle(self._rings) if self._rings else None
         faded = float(np.median(self._fades))
-        near = [r for r in self._rings if 1 / LIKELY < r / faded < LIKELY]
+        near = [
+            ring
+            for ring in self._rings
+            if 1 / LIKELY < ring.stay_ms / faded < LIKELY
+        ]
         if not near:
             return faded
         trust = 1 / (1 + (EVEN_MS / faded) ** 3)
-        return faded + trust * (float(np.median(near)) - faded)
+        return faded + trust * (_middle(near) - faded)
 
     def add(
         self,
@@ -118,7 +142,7 @@ class Pace:
             if one.fades:
                 self._learn_fade(stay)
             else:
-                self._learn_ring(stay, came_ms)
+                self._learn_ring(_Ring(stay, _way_of(one)), came_ms)
 
     def _is_clear(self, head: Detection) -> bool:
         first, last = CLEAR_HIDDEN if head.hidden else CLEAR
@@ -145,17 +169,18 @@ class Pace:
             _Watched(head.x, head.y, least, head.hidden, looks)
         )
 
-    def _learn_ring(self, stay: float, came_ms: float) -> None:
+    def _learn_ring(self, ring: _Ring, came_ms: float) -> None:
         self._rings_in_a_row += 1
         if came_ms - self._faded_ms > BETWEEN_MAPS_MS:
             self._begin_map()
         if len(self._fades) >= SETTLED:
             if self._rings_in_a_row < SURPRISED:
-                self._odd_ring = stay
+                self._odd_ring = ring
                 return
             self._begin_map()  # One without HD.
-        self._rings.append(stay)
-        if _all_differ(self._rings, SURPRISED, OTHER_MAP):
+        self._rings.append(ring)
+        stays = [known.stay_ms for known in self._rings]
+        if _all_differ(stays, SURPRISED, OTHER_MAP):
             self._begin_map(rings=list(self._rings)[-SURPRISED:])
 
     def _learn_fade(self, stay: float) -> None:
@@ -168,7 +193,7 @@ class Pace:
             )
 
     def _begin_map(
-        self, rings: Sequence[float] = (), fades: Sequence[float] = ()
+        self, rings: Sequence[_Ring] = (), fades: Sequence[float] = ()
     ) -> None:
         self._rings = deque(rings, maxlen=RINGS)
         self._fades = deque(fades, maxlen=FADES)
