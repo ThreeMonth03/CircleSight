@@ -107,7 +107,7 @@ Flashlight 是例外：沒有圓圈亮著的時候該往哪裡照，沒有標準
 
 ## 結果
 
-2026-12-30，`artifacts/models/player_v11.pt`，眼睛是 `detector_v19` 和 `rings_v7`。**這些都是模擬考，不是遊玩成績**（實際遊玩見 [12-30](measurements/2026-12-30-real-play-v11.md) 和 [12-31](measurements/2026-12-31-real-play-v12.md)）。
+預設的玩家是 v12，總成績在下面的 [v12](#v12)。逐組的表是它的前一版：2026-12-30，`artifacts/models/player_v11.pt`，眼睛是 `detector_v19` 和 `rings_v7`。**這些都是模擬考，不是遊玩成績**（實際遊玩見 [12-30](measurements/2026-12-30-real-play-v11.md) 和 [12-31](measurements/2026-12-31-real-play-v12.md)）。
 
 `benchmark` 的同樣 269 局，同一套滑條規則，v7 用它自己的眼睛 `detector_v14` 和 `rings_v6`：
 
