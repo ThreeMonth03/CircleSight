@@ -317,6 +317,17 @@ def test_every_slider_that_is_long_enough_gets_dots_and_nothing_else_changes():
     assert dotted
 
 
+def test_a_landing_has_nothing_else_beside_the_slider_and_its_note():
+    """Else hundreds of thousands of notes are not enough to learn it."""
+    chart = practice_chart("landing", np.random.default_rng(6), 60)
+    pairs = list(zip(chart.objects[::2], chart.objects[1::2], strict=False))
+    assert len(pairs) > 20
+    for slider, note in pairs:
+        ends = slider.position_at(slider.end_ms)
+        assert np.hypot(note.x - ends[0], note.y - ends[1]) < 1
+        assert 44 < note.start_ms - slider.end_ms < 256
+
+
 def test_covered_clips_show_notes_that_have_just_come_up():
     """These moments are so rare that they have to be asked for."""
     fresh = 0

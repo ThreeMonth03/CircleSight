@@ -48,6 +48,8 @@ STAYS = 0.2  # The share of heads that come up where the last one was.
 LINK_BEATS, LINK_GAPS = (0.25, 0.5, 1.0, 2.0, 4.0), (0.0, 0.125, 0.25, 0.5)
 OFTEN_SHORT, SHORT_GAPS = 0.5, (0.25, 0.5, 0.75)
 BESIDE_PX = 24.0
+# A landing: how long its slider lasts, and how long after it the note is due.
+LANDING_MS, LANDED_MS, LANDING_PX = (30.0, 270.0), (45.0, 255.0), (40.0, 220.0)
 COIL_PX, COIL_TURNS = (12.0, 36.0), (0.8, 2.0)  # Sliders curled up to a blob.
 # A blanket: how many sliders lie side by side and how close, and how many
 # notes come below them.
@@ -446,6 +448,23 @@ def chained_sliders(w: Writer) -> None:
     w.wait(0.5)
 
 
+def landing(w: Writer) -> None:
+    """A slider and a note on its end, with nothing else about."""
+    lasts, landed = (
+        w.rng.uniform(*span) / w.beat_ms for span in (LANDING_MS, LANDED_MS)
+    )
+    step, length = w.room(w.rng.uniform(*LANDING_PX))
+    w.bent(step, lasts, length, 1, w.rng.choice([0.0, 0.0, 0.2, -0.2]))
+    w.wait(landed)
+    if w.rng.random() < 0.5:
+        w.circle()
+    else:
+        step, length = w.room(w.rng.uniform(*LANDING_PX))
+        w.bent(step, lasts, length, 1, 0.0)
+    w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
+    w.wait(w.rng.uniform(1, 3))
+
+
 def coils(w: Writer) -> None:
     """Short sliders curled up to a blob, and notes that lie inside of it."""
     for _ in range(w.rng.integers(2, 7)):
@@ -609,6 +628,7 @@ FAMILIES: dict[str, dict[Phrase, float]] = {
     "slider": {long_sliders: 0.65, kick_sliders: 0.2, buzz_slider: 0.15},
     "extreme slider": {extreme_sliders: 0.85, jumps: 0.15},
     "chain": {chained_sliders: 0.5, coils: 0.4, jumps: 0.1},
+    "landing": {landing: 1.0},
     "maze": {maze_slider: 0.6, jumps: 0.4},
     "overlap": {overlapping_sliders: 0.5, blanket: 0.35, jumps: 0.15},
     "mixed": {

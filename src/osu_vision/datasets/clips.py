@@ -38,7 +38,7 @@ from osu_vision.datasets.scene import (
     label_moment,
 )
 from osu_vision.datasets.stacking import perhaps_unshifted, stacked
-from osu_vision.datasets.style import Style, fit_chart, sample_style
+from osu_vision.datasets.style import Skin, Style, fit_chart, sample_style
 from osu_vision.datasets.verdicts import GREAT, MEH, MISS, OK
 from osu_vision.frame import HEIGHT, HISTORY_LAGS_MS, WIDTH
 
@@ -75,8 +75,16 @@ FAMILY_SHARES = {
 HELD_SHARE, HELD_PX, HELD_LAG_MS = 0.7, 5.0, 10.0
 # Where notes come up on sliders that still show. That passes so quickly that
 # by chance only one note in seven thousand is seen like this.
-COVERED_FAMILIES = "chain", "chain", "slider pile", "heap", "overlap"
-NEW, COVERED_HIDDEN = (0.62, 0.95), 0.85  # Of its time on the screen, left.
+# Most show little else, since among many notes it is learned very slowly.
+COVERED_SHARES = {
+    "landing": 0.6,
+    "chain": 0.2,
+    "slider pile": 0.07,
+    "heap": 0.06,
+    "overlap": 0.07,
+}
+NEW, COVERED_HIDDEN = (0.45, 0.95), 0.85  # Of its time on the screen, left.
+PLAIN_SHARE = 0.5  # With the skin of the lab on black, as in most plays.
 # With HD they were misread only where notes stay for about 300 ms, as at AR10
 # with DT. Notes that stay 450 ms were never misread.
 BRIEF_SHARE, BRIEF_MS = 0.7, (270.0, 450.0)
@@ -289,7 +297,11 @@ def _endless_covered(rng: np.random.Generator) -> Iterator[Clip]:
         if rng.random() < BRIEF_SHARE:
             stay_ms = rng.uniform(*BRIEF_MS)
             style = replace(style, preempt=stay_ms, rate=SPEEDS["DT"])
-        family = str(rng.choice(COVERED_FAMILIES))
+        if rng.random() < PLAIN_SHARE:
+            dark = np.zeros_like(style.background)
+            style = replace(style, skin=Skin(), background=dark)
+        families, shares = zip(*COVERED_SHARES.items(), strict=True)
+        family = str(rng.choice(families, p=shares))
         chart = practice_chart(family, rng, SECONDS_PER_CHART, HARD)
         timeline = Timeline(stacked(fit_chart(chart, style)))
         notes = _comes_up_on_slider(timeline.chart)
