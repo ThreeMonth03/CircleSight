@@ -96,7 +96,7 @@ def test_fast_jumps_arrive_without_teleporting():
 
 def test_target_beyond_the_limits_is_given_up_instead_of_clicked():
     late = track(250, 190, 10)  # 300 pixels away, seen 10 ms before the hit.
-    controller = Controller()
+    controller = Controller(limits=MotionLimits(6.0, 0.25))
     controller.motion.position = 5 + 5j
     history = run(controller, [late], 300)
     assert controller.presses == []

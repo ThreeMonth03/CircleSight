@@ -17,7 +17,7 @@ import numpy as np
 from osu_vision.control.ball import Ball
 from osu_vision.control.command import Command
 from osu_vision.control.controller import Controller, Press, Timing
-from osu_vision.control.motion import Motion, MotionLimits
+from osu_vision.control.motion import UNHURRIED, Motion
 from osu_vision.datasets.beatmap import SLIDER, SPINNER, HitObject
 from osu_vision.datasets.style import Style
 from osu_vision.learned.answer import APART_MS
@@ -37,7 +37,7 @@ OVERDUE_MS = 100.0  # From then on a note is lost.
 TOO_EARLY_MS = 400.0  # A press does nothing to a note this far away.
 LIT_SHARE = 0.5  # Of a circle outside the light that still can be read.
 LEAST_ALPHA = 0.05
-FASTEST_SHARE = 0.5  # Of the speed that hands can have, to follow a ball.
+FASTEST_SHARE = 0.5  # Of the speed without a hurry, to follow a ball.
 SPARED = 1.2  # A key goes down again only so many radii from a note to come.
 # With several sliders at once: how far ahead it plans, how close to a place
 # is close enough in radii, and how long before a slider ends it is there.
@@ -75,7 +75,7 @@ class _KnownBall(Ball):
             points[:, 0] + 1j * points[:, 1],
             np.searchsorted(times, slider.checks_ms).tolist(),
             radius,
-            FASTEST_SHARE * MotionLimits().speed_px_ms * STEP_MS,
+            FASTEST_SHARE * UNHURRIED.speed_px_ms * STEP_MS,
         )
         self.visible = True
         self.seen_ms = self.end_ms - HANDS.ball_return_ms

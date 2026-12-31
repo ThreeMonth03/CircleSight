@@ -1,4 +1,4 @@
-"""Smooth cursor motion with a speed and an acceleration limit.
+"""Smooth cursor motion that is as fast as the notes ask for.
 
 Every step replans a minimum-jerk path from the current state to the goal, so
 the cursor speeds up and slows down like a hand and never jumps. Units are
@@ -26,10 +26,19 @@ TURN_MS, TURN_RADIUS_PX, TURN_AHEAD_MS = 130.0, 28.0, 20.0
 
 @dataclass(frozen=True)
 class MotionLimits:
-    """Limits in frame pixels; one frame pixel is two osu! pixels."""
+    """Limits in frame pixels; one frame pixel is two osu! pixels.
 
-    speed_px_ms: float = 6.0
-    acceleration_px_ms2: float = 0.25
+    What the cursor does is up to the notes: hard maps ask for more than any
+    guess about hands allows. These are only there to stop a broken plan. The
+    way across the playfield still takes 24 ms.
+    """
+
+    speed_px_ms: float = 60.0
+    acceleration_px_ms2: float = 2.5
+
+
+# How fast it moves when there is time. It sets off early enough for this.
+UNHURRIED = MotionLimits(speed_px_ms=6.0, acceleration_px_ms2=0.25)
 
 
 def shorten(vector: complex, longest: float) -> complex:
@@ -51,15 +60,14 @@ class Motion:
         self.velocity = self.acceleration = 0j
 
     def time_to(self, goal: complex, close_enough: float = 0.0) -> float:
-        """Milliseconds a smooth move there takes within the limits."""
+        """Milliseconds a smooth move there takes without a hurry."""
         distance = max(0.0, abs(goal - self.position) - close_enough)
-        limits = self.limits
         by_acceleration = sqrt(
-            PEAK_ACCELERATION * distance / limits.acceleration_px_ms2
+            PEAK_ACCELERATION * distance / UNHURRIED.acceleration_px_ms2
         )
-        by_speed = PEAK_SPEED * distance / limits.speed_px_ms
+        by_speed = PEAK_SPEED * distance / UNHURRIED.speed_px_ms
         # The present speed may point the wrong way and must be undone.
-        turning = abs(self.velocity) / limits.acceleration_px_ms2
+        turning = abs(self.velocity) / UNHURRIED.acceleration_px_ms2
         return max(by_acceleration, by_speed) + turning
 
     def step(
