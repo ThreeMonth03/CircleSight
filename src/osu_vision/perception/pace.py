@@ -40,6 +40,9 @@ FADES_SURPRISED, OTHER_FADES = 8, 0.2
 # With HD the first note of a map still has its ring. One that shows after so
 # many notes have faded is a misreading, unless nothing came up for long.
 SETTLED, BETWEEN_MAPS_MS = 8, 10_000.0
+# Without HD a note at the edge of the light can pass for one that fades. So
+# fades count only while they are at least this share of the latest notes.
+LATEST, FADING = 8, 0.25
 LIKELY = 1.25  # A ring that is further from the fading notes is wrong.
 # A short stay leaves few looks at a ring. At this one, both count the same.
 EVEN_MS = 300.0
@@ -98,6 +101,7 @@ class Pace:
         self._watched: list[_Watched] = []
         self._rings: deque[_Ring] = deque(maxlen=RINGS)
         self._fades: deque[float] = deque(maxlen=FADES)
+        self._faded: deque[bool] = deque(maxlen=LATEST)
         self._circles = BallCircles()
         self._rings_in_a_row = 0
         self._odd_ring: _Ring | None = None  # Perhaps of the next map.
@@ -106,7 +110,7 @@ class Pace:
     @property
     def ms(self) -> float | None:
         """From the first sight of a note until it is due, once known."""
-        if not self._fades:
+        if not self._fades or np.mean(self._faded) < FADING:
             return _middle(self._rings) if self._rings else None
         faded = float(np.median(self._fades))
         near = [
@@ -139,6 +143,7 @@ class Pace:
                 self._faded_ms = came_ms
             if stay is None:
                 continue
+            self._faded.append(one.fades)
             if one.fades:
                 self._learn_fade(stay)
             else:

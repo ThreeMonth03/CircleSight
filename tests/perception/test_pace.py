@@ -138,3 +138,16 @@ def test_a_note_hidden_for_a_moment_tells_most_by_its_longer_part():
         pace.add(age, [ring])
     watch(pace, 1160.0, 20, 1200.0, hidden=True)
     assert pace.ms == pytest.approx(1200.0, rel=0.02)
+
+
+def test_a_note_that_seems_to_fade_does_not_outweigh_many_rings():
+    """In Artificial Petals with EZHTFL one read as if it stayed 255 ms.
+
+    It was at the edge of the light. Every note after it came too early.
+    """
+    pace = Pace()
+    then = watch(pace, 1630.0, 16)
+    then = watch(pace, 255.0, 1, then, hidden=True)
+    assert pace.ms == pytest.approx(1630.0, rel=0.02)
+    watch(pace, 1630.0, 3, then)
+    assert pace.ms == pytest.approx(1630.0, rel=0.02)
