@@ -15,7 +15,6 @@ import numpy as np
 import torch
 from torch.nn import functional
 
-from osu_vision.datasets.clips import covered_clips
 from osu_vision.datasets.labels import STRIDE
 from osu_vision.datasets.library import EXAM, TRAINING
 from osu_vision.frame import (
@@ -57,7 +56,6 @@ from osu_vision.training.detector import (
     HELD_OUT_CHUNKS,
     HELD_OUT_SEED,
     Arrays,
-    arrays_of,
     calibration_jobs,
     distract,
     real_frames,
@@ -92,7 +90,6 @@ SAME_NOTE = 0.12  # Readings further off are of another note.
 # How far off the detector is: mostly little, at times more, and in size.
 AIM_ERRORS_PX, POOR_SHARE, SIZE_ERROR = (1.2, 0.3), 0.25, 0.04
 BESIDE_SHARE, BESIDE_PX = 0.35, (2.5, 14.0)  # Places next to a note.
-COVERED = 4  # One clip in so many shows a note that comes up on a slider.
 REAL_PASSES = 2  # Each with other cursors and places.
 _BINS = np.arange(RADII)
 
@@ -253,15 +250,7 @@ def examples(pixels, targets, judged, rng: np.random.Generator) -> Arrays:
 
 
 def render_examples(job: tuple[str, int, int]) -> Arrays:
-    part, count, seed = job
-    rng, covered = np.random.default_rng((11, seed)), count // COVERED
-    usual = examples(*render_chunk((part, count - covered, seed)), rng)
-    clips = covered_clips(covered, np.random.default_rng((13, seed)))
-    extra = examples(*arrays_of(clips, covered), rng)
-    pictures, wanted, weights = map(
-        np.concatenate, zip(usual, extra, strict=True)
-    )
-    return pictures, wanted, weights
+    return examples(*render_chunk(job), np.random.default_rng((11, job[2])))
 
 
 def faded_notes(job: tuple[str, int, int]) -> tuple[np.ndarray, np.ndarray]:

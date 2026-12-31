@@ -8,9 +8,10 @@ The final weight average is saved without checkpoint selection.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 from functools import partial
+from itertools import chain
 from pathlib import Path
 
 import numpy as np
@@ -19,8 +20,8 @@ import torch
 from osu_vision.datasets.autolabel import hide_cursor, load_recording
 from osu_vision.datasets.clips import (
     SECONDS_PER_CHART,
-    Clip,
     WanderingCursor,
+    covered_clips,
     sample_clips,
 )
 from osu_vision.datasets.labels import COLUMNS, ROWS
@@ -62,6 +63,7 @@ from osu_vision.workers import worker_pool
 
 LABELLED_TOGETHER = 256  # Frames of a recording.
 CHARTS_PER_CHUNK = 16  # Reading all of them would take longer than drawing.
+COVERED = 5  # One clip in so many shows a note that comes up on a slider.
 HELD_OUT_SEED, HELD_OUT_CHUNKS = 900_000, 4
 CALIBRATION_SEED, CALIBRATION_CHUNKS = 800_000, 16
 
@@ -84,16 +86,13 @@ class Settings:
 
 
 def render_chunk(job: tuple[str, int, int]) -> Arrays:
-    part, count, seed = job
-    rng = np.random.default_rng(seed)
-    charts = draw(part, CHARTS_PER_CHUNK, rng)
-    return arrays_of(sample_clips(charts, count, rng), count)
-
-
-def arrays_of(clips: Iterable[Clip], count: int) -> Arrays:
     """So many clips as pictures, targets and weights."""
+    part, count, seed = job
+    rng, covered = np.random.default_rng(seed), count // COVERED
+    charts = draw(part, CHARTS_PER_CHUNK, rng)
+    usual = sample_clips(charts, count - covered, rng)
     arrays = _room_for(count, 3 * len(HISTORY_LAGS_MS))
-    for place, clip in enumerate(clips):
+    for place, clip in enumerate(chain(usual, covered_clips(covered, rng))):
         labels = clip.labels
         parts = clip.pixels, labels.target, labels.weight
         for array, value in zip(arrays, parts, strict=True):
