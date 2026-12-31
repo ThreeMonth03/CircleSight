@@ -20,7 +20,9 @@ from osu_vision.datasets.mods import SPEEDS, at_speed
 from osu_vision.datasets.patterns import (
     EASY,
     HARD,
+    OWN_LEVEL,
     practice_chart,
+    with_dots,
     with_spinner,
 )
 from osu_vision.datasets.scene import (
@@ -39,19 +41,23 @@ LIGHT_SHARE, LIGHT_RADIUS = 0.12, (74.0, 135.0)  # The FL mod.
 POOR_SHARE = 0.4  # Pictures of a game that goes badly.
 BREAK_SHARE = 0.06  # Moments with an empty field and only the cursor.
 SPINNER_SHARE = 0.1  # Charts that get one, on top of those that have some.
+DOTTED_SHARE = 0.6  # Charts whose sliders all get dots: most are too short.
 # Crowded charts are the hard ones, so they are drawn more often.
 FAMILY_SHARES = {
-    "jump": 0.09,
-    "stream": 0.14,
-    "tech": 0.12,
-    "stack": 0.12,
+    "jump": 0.05,
+    "stream": 0.09,
+    "pair": 0.07,
+    "tech": 0.08,
+    "stack": 0.10,
     "pile": 0.05,
     "uneven pile": 0.03,
-    "heap": 0.09,
+    "heap": 0.07,
+    "slider pile": 0.04,
     "slider": 0.09,
     "extreme slider": 0.06,
     "maze": 0.08,
-    "mixed": 0.13,
+    "overlap": 0.12,
+    "mixed": 0.07,
 }
 MOMENTS_PER_CHART = 5
 SECONDS_PER_CHART = 8.0
@@ -127,10 +133,12 @@ def sample_chart(
         family = rng.choice(
             list(FAMILY_SHARES), p=list(FAMILY_SHARES.values())
         )
-        level = HARD if hard else EASY
+        level = OWN_LEVEL.get(str(family), HARD if hard else EASY)
         chart = practice_chart(family, rng, SECONDS_PER_CHART, level)
     if rng.random() < SPINNER_SHARE:
         chart = with_spinner(chart, rng)
+    if rng.random() < DOTTED_SHARE:
+        chart = with_dots(chart, rng)
     chart = perhaps_unshifted(chart, rng)
     return stacked(fit_chart(chart, style))
 
@@ -146,7 +154,7 @@ def sample_play(timeline: Timeline, rng: np.random.Generator) -> Play:
         marks = rng.choice((OK, MEH, MISS), count, p=(0.45, 0.2, 0.35))
         play.results = np.where(late, marks, GREAT)
         play.lost_ends = rng.random(count) < 0.3
-    play.holding = rng.random() < 0.7
+    play.followed = set(np.flatnonzero(rng.random(count) < 0.7).tolist())
     play.first_visible = rng.random() < 0.8
     return play
 
@@ -176,7 +184,7 @@ def chart_clip(timeline: Timeline, style: Style, rng) -> Clip:
     if rng.random() < LIGHT_SHARE:
         light = style.scale * rng.uniform(*LIGHT_RADIUS)
     behind_ms = rng.uniform(0, 80)  # The light follows with a delay.
-    dimmed = play.holding and timeline.slides(now)
+    dimmed = play.follows(timeline.going_on(now))
     frames = []
     for lag in sample_lags(rng):
         frame = Painter(timeline, now - lag, style, play).paint()

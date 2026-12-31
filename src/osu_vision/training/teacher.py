@@ -7,6 +7,7 @@ also shows how to recover from a mistake.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from math import inf
@@ -16,20 +17,34 @@ import numpy as np
 from osu_vision.control.ball import Ball
 from osu_vision.control.command import Command
 from osu_vision.control.controller import Controller, Press, Timing
+from osu_vision.control.motion import Motion, MotionLimits
 from osu_vision.datasets.beatmap import SLIDER, SPINNER, HitObject
 from osu_vision.datasets.style import Style
+from osu_vision.learned.answer import APART_MS
 from osu_vision.learned.journal import Journal, Pressed
 from osu_vision.perception.tracker import Track
-from osu_vision.simulation.game import WAITING, Game
+from osu_vision.simulation.game import TAIL_EARLY_MS, WAITING, Game
 from osu_vision.simulation.session import CLOCK_MS, Moment
+from osu_vision.training.round import DOT, END, HEAD, Stop, best_round
+from osu_vision.training.route import STEP_MS, easy_way
 
-HANDS = Timing(late_ms=60.0)  # A late press is better than none.
+# A late press is better than none. When several are overdue, they come no
+# closer to each other than the player can carry them out.
+HANDS = Timing(late_ms=60.0, apart_ms=APART_MS)
 AHEAD_MS, BEHIND_MS = 2500.0, 3000.0  # The notes that it looks at.
 MOST_NOTES = 60  # Of those still to be played.
 OVERDUE_MS = 100.0  # From then on a note is lost.
 TOO_EARLY_MS = 400.0  # A press does nothing to a note this far away.
 LIT_SHARE = 0.5  # Of a circle outside the light that still can be read.
 LEAST_ALPHA = 0.05
+FASTEST_SHARE = 0.5  # Of the speed that hands can have, to follow a ball.
+SPARED = 1.2  # A key goes down again only so many radii from a note to come.
+# With several sliders at once: how far ahead it plans, how close to a place
+# is close enough in radii, and how long before a slider ends it is there.
+ROUND_MS, CLOSE, BEFORE_END_MS = 1500.0, 0.4, 2.0
+# How often the hands get one note ahead, for each picture of a fast run, for
+# how long, and what a fast run is.
+SLIP_CHANCE, SLIP_MS, SLIP_GAP_MS = 0.01, (100.0, 800.0), (30.0, 160.0)
 
 
 @dataclass
@@ -40,41 +55,53 @@ class _Note(Track):
 
 
 class _KnownBall(Ball):
-    """A slider of the chart in place of one that was seen."""
+    """A slider of the chart in place of one that was seen.
 
-    def __init__(self, slider: HitObject, style: Style):
-        corners = slider.path
-        if corners is None:
-            corners = np.array([[slider.x, slider.y]] * 2)
-        points = style.to_pixels(corners)
-        self._points = points[:, 0].astype(float) + 1j * points[:, 1]
-        super().__init__(slider.start_ms + CLOCK_MS, complex(self._points[0]))
-        self._end_ms = slider.end_ms + CLOCK_MS
-        self._lasts_ms = max(1.0, slider.end_ms - slider.start_ms)
-        self._slides = slider.slides
-        length = float(np.abs(np.diff(self._points)).sum())
-        self._speed = length * slider.slides / self._lasts_ms
+    It does not say where the ball is, but where the cursor should be.
+    """
+
+    def __init__(self, slider: HitObject, style: Style, radius: float):
+        start = complex(*style.to_pixels((slider.x, slider.y)))
+        super().__init__(slider.start_ms + CLOCK_MS, start)
+        lasts_ms = max(1.0, slider.end_ms - slider.start_ms)
+        steps = max(1, math.ceil(lasts_ms / STEP_MS))
+        # Every check lies on a step, or the ball would be elsewhere there.
+        times = np.linspace(slider.start_ms, slider.end_ms, steps + 1)
+        times = np.union1d(times, slider.checks_ms)
+        places = np.array([slider.position_at(at) for at in times])
+        points = np.asarray(style.to_pixels(places), np.float64)
+        self._times = times + CLOCK_MS
+        self._way = easy_way(
+            points[:, 0] + 1j * points[:, 1],
+            np.searchsorted(times, slider.checks_ms).tolist(),
+            radius,
+            FASTEST_SHARE * MotionLimits().speed_px_ms * STEP_MS,
+        )
         self.visible = True
-        self.seen_ms = self._end_ms - HANDS.ball_return_ms
-
-    @property
-    def speed(self) -> float:
-        return self._speed
+        self.seen_ms = self.end_ms - HANDS.ball_return_ms
 
     @property
     def end_ms(self) -> float:
-        return self._end_ms
+        return float(self._times[-1])
 
     def at(self, moment_ms: float, trailing: float = 0.0) -> complex:
-        moment_ms -= trailing / max(self._speed, 0.02)
-        share = (moment_ms - self.start_ms) / self._lasts_ms
-        slid = min(max(share, 0.0), 1.0) * self._slides
-        turns = min(int(slid), self._slides - 1)
-        along = slid - turns if turns % 2 == 0 else 1 - (slid - turns)
-        at = along * (len(self._points) - 1)
-        first = min(int(at), len(self._points) - 2)
-        step = self._points[first + 1] - self._points[first]
-        return complex(self._points[first] + step * (at - first))
+        """The way is a lazy one already, so nothing trails behind it."""
+        return complex(np.interp(moment_ms, self._times, self._way))
+
+
+class _Round(Ball):
+    """Several sliders at once, as the places to be at one after the other."""
+
+    def __init__(
+        self, start_ms: float, spot: complex, visits: list[tuple[float, Stop]]
+    ):
+        super().__init__(start_ms, spot)
+        self._visits = visits
+        self.visible = True
+
+    def next(self, now_ms: float) -> tuple[float, Stop] | None:
+        """When to be where. The last place counts until its time is over."""
+        return next((v for v in self._visits if v[0] > now_ms), None)
 
 
 class Teacher(Controller):
@@ -88,6 +115,9 @@ class Teacher(Controller):
         self._lit: set[int] | None = set() if flashlight else None
         style, radius = game.style, game.chart.radius * game.style.scale
         self._radius = radius
+        self._known: dict[int, _KnownBall] = {}  # Followed before.
+        self._stops: dict[int, list[Stop]] = {}  # Of these too.
+        self._running: list[int] = []  # The sliders that go on.
         self._notes = {}
         for index, obj in enumerate(game.chart.objects):
             if obj.kind == SPINNER:
@@ -128,6 +158,62 @@ class Teacher(Controller):
             twin.command(float(tick))
             for tick in range(begin_ms, begin_ms + length)
         ]
+
+    def _follow_ball(self, ball, now_ms, elapsed):
+        """A key that went up goes down again, or the rest would be lost.
+
+        That happens when no plan arrives in time on a busy computer.
+        """
+        if isinstance(ball, _Round):
+            self._go_round(ball, now_ms, elapsed)
+        else:
+            super()._follow_ball(ball, now_ms, elapsed)
+        self._holding = self._holding or self._hits_nothing(now_ms)
+
+    def _held_ball(self, now_ms, due) -> Ball | None:
+        if not isinstance(self._ball, _Round):
+            return super()._held_ball(now_ms, due)
+        # The notes to come are part of a round, so nothing calls it away.
+        if self._ball.next(now_ms) is None:
+            self._ball = None
+        return self._ball
+
+    def _go_round(self, ball: _Round, now_ms: float, elapsed: float) -> None:
+        """Go to the next place at once, and wait there."""
+        coming = ball.next(now_ms)
+        if coming is None:
+            return
+        at_ms, stop = coming
+        if stop.worth == HEAD and self._queue:
+            self._approach(now_ms, elapsed)
+            return
+        arrive = max(at_ms - self.timing.settle_ms - now_ms, 0.0)
+        arrive = min(arrive, self.timing.travel_ms)
+        self.motion.step(stop.spot, elapsed, arrive)
+
+    def _hits_nothing(self, now_ms: float) -> bool:
+        """Whether a press here and now would spoil no note."""
+        here = self.motion.position
+        return all(
+            note.due_ms - now_ms > TOO_EARLY_MS
+            or abs(complex(note.x, note.y) - here) > SPARED * self._radius
+            for note in self._queue
+        )
+
+    def one_ahead(self, begin_ms: int) -> Controller | None:
+        """Hands that press every note of a run when the last one is due."""
+        twin, early = self.rehearsal(), 0
+        for note in twin._queue:
+            if not isinstance(note, _Note):
+                continue
+            before = self._notes.get(note.index - 1)
+            gap_ms = note.due_ms - before.due_ms if before else inf
+            if not SLIP_GAP_MS[0] <= gap_ms <= SLIP_GAP_MS[1]:
+                break
+            if note.due_ms - gap_ms >= begin_ms:
+                note.nudge_ms = -gap_ms
+                early += 1
+        return twin if early else None
 
     def _look(self, moment: Moment, begin_ms: int) -> list[_Note]:
         """The notes around now, with what the game says about them."""
@@ -185,18 +271,108 @@ class Teacher(Controller):
 
     def _take_up_holds(self, now_ms: float) -> None:
         """The slider or spinner that is going on."""
-        self._ball, self._spinning_until = None, -inf
+        self._running, self._spinning_until = [], -inf
         for index, obj in self._game.lasting(now_ms):
             if obj.kind == SPINNER:
                 self._spinning_until = obj.end_ms + CLOCK_MS
             elif self._notes[index].done:
-                self._begin_ball(self._notes[index], 0.0)
+                self._running.append(index)
+        self._keep_up(now_ms + CLOCK_MS)
 
     def _begin_ball(self, track: Track, start_ms: float) -> None:
-        self._ball = None
         if track.is_slider and isinstance(track, _Note):
-            slider = self._game.chart.objects[track.index]
-            self._ball = _KnownBall(slider, self._game.style)
+            self._running = [*self._running, track.index]
+        self._keep_up(start_ms)
+
+    def _keep_up(self, now_ms: float) -> None:
+        """Follow the slider that goes on, or serve all of them in turn."""
+        self._running = [
+            index
+            for index in self._running
+            if self._slider(index).end_ms + CLOCK_MS > now_ms
+        ]
+        if len(self._running) > 1:
+            self._ball = self._round(now_ms)
+        elif self._running:
+            index = self._running[0]
+            if index not in self._known:
+                self._known[index] = _KnownBall(
+                    self._slider(index), self._game.style, self._radius
+                )
+            self._ball = self._known[index]
+        else:
+            self._ball = None
+
+    def _slider(self, index: int) -> HitObject:
+        return self._game.chart.objects[index]
+
+    def _round(self, now_ms: float) -> _Round:
+        stops = [
+            Stop(note.due_ms, note.due_ms, complex(note.x, note.y), HEAD)
+            for note in self._queue
+        ]
+        for index in self._running:
+            if index not in self._stops:
+                self._stops[index] = self._stops_of(self._slider(index))
+            stops += self._stops[index]
+        near = [s for s in stops if 0 < s.until_ms - now_ms < ROUND_MS]
+        here = self.motion.position
+        visits = best_round(near, now_ms, here, self._time_for)
+        return _Round(now_ms, here, visits)
+
+    def _stops_of(self, slider: HitObject) -> list[Stop]:
+        def place(at_ms: float) -> complex:
+            spot = slider.position_at(at_ms)
+            return complex(*self._game.style.to_pixels(spot))
+
+        stops = [
+            Stop(at + CLOCK_MS, at + CLOCK_MS, place(at), DOT)
+            for at in slider.checks_ms
+        ]
+        last_ms, end = slider.end_ms - BEFORE_END_MS, place(slider.end_ms)
+        first_ms = last_ms  # From when the ball is near its end for good.
+        while (
+            first_ms > max(slider.start_ms, slider.end_ms - TAIL_EARLY_MS + 1)
+            and abs(place(first_ms - 1) - end) < CLOSE * self._radius
+        ):
+            first_ms -= 1
+        return [
+            *stops,
+            Stop(first_ms + CLOCK_MS, last_ms + CLOCK_MS, end, END),
+        ]
+
+    def _time_for(self, distance: float) -> float:
+        away = max(0.0, distance - CLOSE * self._radius)
+        return Motion(0j).time_to(complex(away))
+
+
+class Slip:
+    """Now and then the hands get one note ahead in a fast run.
+
+    Every note is then pressed when the one before it is due. Players did so
+    to the end of a run, as each press still hit something. They read the
+    right times all along, but had never seen how to get back into time.
+    """
+
+    def __init__(self, rng: np.random.Generator):
+        self._rng, self._until_ms = rng, -inf
+
+    def carry_out(
+        self, teacher: Teacher, begin_ms: int, length: int
+    ) -> list[Command] | None:
+        """What the hands do while they are ahead, or None: they are not."""
+        ahead = teacher.one_ahead(begin_ms)
+        if ahead is None:
+            self._until_ms = -inf  # The run is over.
+            return None
+        if begin_ms >= self._until_ms:
+            if self._rng.random() >= SLIP_CHANCE:
+                return None
+            self._until_ms = begin_ms + self._rng.uniform(*SLIP_MS)
+        return [
+            ahead.command(float(tick))
+            for tick in range(begin_ms, begin_ms + length)
+        ]
 
 
 @dataclass(frozen=True)

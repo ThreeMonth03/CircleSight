@@ -32,8 +32,10 @@ WORLD_CUP = "world cup"  # The pools of one year, with the mods they ask for.
 LADDER = "ladder"
 BEYOND = "beyond"  # 10 stars or more before any mods.
 GIMMICK = "gimmick"  # Maps that break the usual rules on purpose.
+TAG = "tag"  # Made for several players in turn, here played by one.
+READING = "reading"  # Known for being hard to read, not for their speed.
 # Every song that is never trained on.
-HELD_OUT = EXAM, WORLD_CUP, BEYOND, GIMMICK
+HELD_OUT = EXAM, WORLD_CUP, BEYOND, GIMMICK, TAG, READING
 SOURCE = "https://osu.direct/api/osu/{map}"  # Only the chart, no song.
 PAUSE_S = 0.3  # Between two downloads: this is a free public service.
 

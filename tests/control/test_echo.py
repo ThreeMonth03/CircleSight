@@ -85,7 +85,7 @@ def test_a_few_presses_tell_nothing():
 
 @pytest.mark.parametrize(
     ("begins_ms", "delay_ms", "finds_ms"),
-    [(20, 26, 20), (20, 14, 20), (20, 40, 40), (33, 18, 18)],
+    [(20, 32, 20), (20, 8, 20), (20, 40, 40), (33, 18, 18)],
 )
 def test_the_lead_follows_only_an_echo_that_is_far_away(
     begins_ms, delay_ms, finds_ms

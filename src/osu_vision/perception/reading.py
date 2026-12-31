@@ -12,6 +12,7 @@ import numpy as np
 from osu_vision.frame import (
     APPROACH,
     BALL,
+    DOT,
     DOUBT,
     HEAD,
     HIDDEN,
@@ -28,11 +29,19 @@ from osu_vision.frame import (
 from osu_vision.perception.tracing import trace
 
 # More than dense AR0 scenes ever show; bounds the work on odd screens.
-MOST_PEAKS = 32
+MOST_PEAKS, MOST_DOTS = 32, 64
 GUESSED_PX = WAY_PX[2]  # Guesses are good up to here.
 MOST_ASIDE = -10.0, 10.0  # In cells; notes of a stack move aside.
 # Approach values at which a finished network knows its typical error.
 BIAS_KNOTS = np.linspace(0.05, 0.95, 10)
+# A ball is told below the usual threshold: among many dots it scores less, and
+# whoever follows it knows about where it must be.
+LEAST_BALL = 0.25
+# With HD a head is gone at this approach, but the body of a slider stays.
+HEAD_GONE = 0.4
+# Its two ends look the same. A network that cannot know which is the head
+# gives each about half its trust, so both are told.
+LEAST_LATE = 0.2
 
 
 class Network(Protocol):
@@ -87,6 +96,11 @@ class Detection:
     # How bright it is inside, on its edge and just around it, from 0 to 1.
     light: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
+    @property
+    def late(self) -> bool:
+        """Whether only the body still tells of it, at one end or the other."""
+        return self.hidden and self.is_slider and self.approach < HEAD_GONE
+
 
 def unbiased(reading: float, table: np.ndarray) -> float:
     """An approach without the typical error, listed at BIAS_KNOTS."""
@@ -94,13 +108,13 @@ def unbiased(reading: float, table: np.ndarray) -> float:
 
 
 def _peaks(
-    logits: np.ndarray, threshold: float
+    logits: np.ndarray, threshold: float, most: int = MOST_PEAKS
 ) -> list[tuple[int, int, float]]:
     highest = cv2.dilate(logits, np.ones((3, 3), np.uint8))
     enough = np.log(threshold / (1 - threshold))
     rows, columns = np.nonzero((logits >= highest) & (logits > enough))
     values = logits[rows, columns]
-    best = np.argsort(-values)[:MOST_PEAKS]
+    best = np.argsort(-values)[:most]
     return [
         (int(rows[i]), int(columns[i]), float(1 / (1 + np.exp(-values[i]))))
         for i in best
@@ -124,7 +138,11 @@ def decode(
     threshold: float = 0.4,
     approach_bias: np.ndarray | None = None,
 ):
-    """Turn one network output into heads, balls and a spinner flag."""
+    """Turn one network output into what it shows.
+
+    These are heads, balls, a spinner flag, dots and the ends of sliders whose
+    heads are gone.
+    """
     stride = WIDTH / output.shape[-1]
 
     def approach_of(cell) -> float:
@@ -133,9 +151,9 @@ def decode(
             return reading
         return unbiased(reading, approach_bias[int(cell[HIDDEN] > 0)])
 
-    def build(channel):
+    def build(channel, least):
         found = []
-        for row, column, score in _peaks(output[channel], threshold):
+        for row, column, score in _peaks(output[channel], least):
             cell = output[:, row, column]
             slides = channel == BALL or cell[IS_SLIDER] > 0
             dx, dy = np.clip(cell[OFFSET_X : OFFSET_X + 2], *MOST_ASIDE)
@@ -155,4 +173,18 @@ def decode(
             )
         return found
 
-    return build(HEAD), build(BALL), bool(_peaks(output[SPIN], 0.5))
+    # Older networks tell no dots.
+    peaks = (
+        _peaks(output[DOT], threshold, MOST_DOTS) if len(output) > DOT else []
+    )
+    dots = [
+        complex(column + 0.5, row + 0.5) * stride for row, column, _ in peaks
+    ]
+    spinning = bool(_peaks(output[SPIN], 0.5))
+    balls = build(BALL, min(threshold, LEAST_BALL))
+    notes = build(HEAD, min(threshold, LEAST_LATE))
+    late = [note for note in notes if note.late]
+    heads = [
+        note for note in notes if not note.late and note.score > threshold
+    ]
+    return heads, balls, spinning, dots, late

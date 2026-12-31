@@ -47,7 +47,7 @@ def test_calibration_removes_the_pull_towards_the_middle():
     fresh = labels(40, rng)
     bias = model.approach_bias.numpy()
     for output, truth in zip(misread(fresh), fresh, strict=True):
-        (head,), _, _ = decode(output, approach_bias=bias)
+        (head,), *_ = decode(output, approach_bias=bias)
         assert head.approach == pytest.approx(
             truth[APPROACH, 10, 10], abs=0.03
         )

@@ -1,19 +1,29 @@
 import cv2
 import numpy as np
 import pytest
+import torch
 
 from osu_vision.frame import HEIGHT, WIDTH, ring_radius
 from osu_vision.perception.reading import BIAS_KNOTS, Detection
+from osu_vision.perception.ring_network import (
+    LINES,
+    OLDER_TASK,
+    RingNetwork,
+    load_rings,
+)
 from osu_vision.perception.rings import (
     ANGLES,
     FADED,
+    OTHER_RING,
     RADII,
     RING,
+    SAME_RING,
     RingEye,
     bin_at,
     faded_radius,
     lights,
     listed,
+    listed_in_both,
     radius_at,
     unroll,
 )
@@ -43,8 +53,8 @@ class Brightest(Reader):
 
     def __call__(self, pictures):
         line = pictures[..., :3].astype(np.float32).mean(1) / 255
-        odds = np.where(line > 0.3, 6 * line, -6.0)
-        return odds.transpose(0, 2, 1)
+        odds = np.where(line > 0.3, 6 * line, -6.0).transpose(0, 2, 1)
+        return np.concatenate([odds, np.full_like(odds[:, :2], -6.0)], 1)
 
 
 brightest = Brightest()
@@ -138,6 +148,59 @@ def test_one_ring_asked_for_twice_stays_one_note():
     assert note.approach == pytest.approx(0.4, abs=0.03)
 
 
+class TightPair(Reader):
+    """A reader that lists two notes which are due right after each other.
+
+    From the first two places it sees both, from any other only one.
+    """
+
+    def __call__(self, pictures):
+        odds = np.full((len(pictures), LINES, RADII), -6.0)
+        odds[:, RING, round(bin_at(ring_radius(0.40)))] = 4.0
+        odds[1:, RING, round(bin_at(ring_radius(0.40)))] = 5.0
+        odds[:, OTHER_RING, round(bin_at(ring_radius(0.42)))] = 3.0
+        odds[2:, OTHER_RING] = -6.0
+        return odds
+
+
+@pytest.mark.parametrize("heads", [1, 2, 3])
+def test_two_notes_that_are_due_almost_together_stay_two(heads):
+    """However many heads the detector sees on the spot."""
+    asked = [head(140 + i, 110, 0.41) for i in range(heads)]
+    found = reread(asked, ring_image(), TightPair())
+    readings = sorted(note.approach for note in found)
+    assert readings == pytest.approx([0.40, 0.42], abs=0.01)
+
+
+@pytest.mark.parametrize(
+    ("chances", "notes"),
+    [((0.3, 0.3), 1), ((0.55, 0.45), 1), ((0.9, 0.8), 2), ((0.3, 0), 0)],
+)
+def test_a_line_in_both_answers_is_as_sure_as_both_together(chances, notes):
+    """It is one note then, but two when each answer is sure by itself."""
+    odds = np.full((2, RADII), -9.0)
+    for line, place, chance in zip(odds, (40, 41), chances, strict=True):
+        line[place] = np.log((chance + 1e-4) / (1 - chance))
+    found = listed_in_both(odds, SAME_RING + 1e-6)
+    assert len(found) == notes
+    assert all(radius_at(40) <= radius <= radius_at(41) for radius, _ in found)
+
+
+def test_an_older_network_tells_what_it_told_before(tmp_path):
+    network, path = RingNetwork().eval(), tmp_path / "rings.pt"
+    older = network.state_dict()
+    for name in ("lines.weight", "lines.bias"):
+        older[name] = older[name][:OTHER_RING]
+    for name in ("whole.6.weight", "whole.6.bias"):
+        older[name] = older[name][:RADII]
+    torch.save({"model": older, "task": OLDER_TASK}, path)
+    pictures = torch.rand(2, 9, ANGLES, RADII)
+    with torch.inference_mode():
+        then, now = network(pictures), load_rings(path, "cpu")(pictures)
+    torch.testing.assert_close(now[:, :OTHER_RING], then[:, :OTHER_RING])
+    assert (now[:, OTHER_RING:] < -10).all()
+
+
 def test_each_ring_goes_to_the_kind_of_note_that_was_read_closest():
     image = ring_image((140, 110, 0.2), (140, 110, 0.6))
     heads = [
@@ -158,7 +221,7 @@ class FadedStack(Reader):
     """A reader that always lists three faded notes and one ring."""
 
     def __call__(self, pictures):
-        odds = np.full((len(pictures), 3, RADII), -6.0)
+        odds = np.full((len(pictures), LINES, RADII), -6.0)
         for approach in (0.5, 0.75, 0.95):  # The last one is too faint.
             odds[:, FADED, round(bin_at(faded_radius(approach)))] = 5.0
         odds[:, RING, round(bin_at(ring_radius(0.2)))] = 5.0
@@ -172,6 +235,39 @@ def test_with_hidden_the_faded_notes_of_a_stack_are_told_apart():
     readings = sorted(note.approach for note in found)
     assert readings == pytest.approx([0.5, 0.75], abs=0.01)
     assert all(note.hidden for note in found)
+
+
+def seen_notes(eye, image, spots, hidden):
+    for x in spots:
+        eye.look([head(x, 60, 0.6, hidden=hidden)], image)
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_with_hidden_a_ring_beside_a_ball_is_the_circle_around_it(hidden):
+    """In a real Glacierfall with HDHRDT these passed for notes due at once."""
+    eye, image = RingEye(brightest), ring_image((140, 110, 0.2))
+    seen_notes(eye, image, (30, 90, 150, 210), hidden)
+    ball = Detection(144, 110, 0.9, 0.0)
+    told = eye.look([head(140, 110, 0.2)], image, [ball], now_ms=100.0)
+    assert len(told) == (0 if hidden else 1)
+    # It closes and fades for a while after the ball has gone.
+    assert len(eye.look([head(140, 110, 0.2)], image, (), 300.0)) == len(told)
+    assert len(eye.look([head(140, 110, 0.2)], image, (), 400.0)) == 1
+
+
+def test_with_hidden_the_first_note_keeps_its_ring():
+    """Shapes in the picture behind a real FREEDOM DiVE told of HD already."""
+    eye, image = RingEye(brightest), ring_image((140, 110, 0.7))
+    seen_notes(eye, image, (30, 90, 150, 210), hidden=True)
+    [first] = eye.look([head(140, 110, 0.7)], image)
+    assert first.approach == pytest.approx(0.7, abs=0.02)
+
+
+def test_one_shape_that_stays_does_not_tell_of_hidden():
+    eye, image = RingEye(brightest), ring_image((140, 110, 0.2))
+    seen_notes(eye, image, [90] * 30, hidden=True)
+    ball = Detection(144, 110, 0.9, 0.0)
+    assert eye.look([head(140, 110, 0.2)], image, [ball])
 
 
 def test_a_note_is_told_how_bright_it_is_and_what_is_around_it():

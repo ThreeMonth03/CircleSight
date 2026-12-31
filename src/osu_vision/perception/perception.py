@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -37,6 +38,9 @@ class Reading:
     heads: list[Detection]
     balls: list[Detection]
     spinning: bool
+    dots: Sequence[complex] = ()  # Of sliders, in frame pixels.
+    # Both ends of sliders with HD that are due soon and have lost their heads.
+    late: Sequence[Detection] = ()
 
 
 @dataclass(frozen=True)
@@ -87,12 +91,12 @@ class Perception:
             self._forget()
         self._last_ms = now_ms
         pixels = self._history.add(now_ms, frame)
-        heads, balls, spinning = decode(
+        heads, balls, spinning, dots, late = decode(
             self._network(pixels), approach_bias=self._network.approach_bias
         )
         if self._ring_eye:
-            heads = self._ring_eye.look(heads, pixels)
-        return Reading(heads, balls, spinning)
+            heads = self._ring_eye.look(heads, pixels, balls, now_ms)
+        return Reading(heads, balls, spinning, dots, late)
 
     def look(self, frame: np.ndarray, now_ms: float) -> Sight:
         """What is there and when to hit it."""

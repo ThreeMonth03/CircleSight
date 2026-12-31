@@ -16,7 +16,7 @@ import numpy as np
 from osu_vision.datasets import drawing, effects, verdicts
 from osu_vision.datasets.beatmap import SLIDER, SPINNER, Chart, HitObject
 from osu_vision.datasets.labels import Labels, WayAhead
-from osu_vision.datasets.style import OSU_CENTRE, Style
+from osu_vision.datasets.style import HIDDEN_IN, OSU_CENTRE, Style
 from osu_vision.frame import WAY_PX, ring_radius
 
 VISIBLE_ALPHA = 0.35
@@ -25,6 +25,7 @@ OUTLINE_RATIO = 0.858
 AFTER_MS = effects.LIGHT_MS / 0.75  # With HT things stay longer.
 THINNEST_PX = 0.8
 ARROW_SIZE = 0.28  # In radii.
+HIDDEN_LEFT = 1 - HIDDEN_IN  # With HD a head has come up by then.
 SPINNER_RING = 114.0  # osu! pixels, for a picture of normal size.
 
 
@@ -62,13 +63,13 @@ class Timeline:
             if shown.obj.end_ms > now - AFTER_MS
         ]
 
-    def slides(self, now: float) -> bool:
-        """Whether a slider is running."""
-        return any(
-            shown.obj.kind == SLIDER
-            and shown.obj.start_ms <= now < shown.obj.end_ms
+    def going_on(self, now: float) -> list[Shown]:
+        """The sliders and spinners of this moment. Several may overlap."""
+        return [
+            shown
             for shown in self.near(now, 0.0)
-        )
+            if shown.obj.start_ms <= now < shown.obj.end_ms
+        ]
 
 
 class Play:
@@ -78,8 +79,16 @@ class Play:
         self.gone_ms = np.array(timeline.starts, np.float64)
         self.results = np.full(len(self.gone_ms), verdicts.GREAT)
         self.lost_ends = np.zeros(len(self.gone_ms), bool)
-        self.holding = True  # Whether sliders are being followed.
+        # The sliders whose ball the cursor is on: each for itself.
+        self.followed = set(range(len(self.gone_ms)))
         self.first_visible = True  # osu!lazer spares the first note from HD.
+
+    def follows(self, going_on: list[Shown]) -> bool:
+        """Whether any of these is a slider that is being followed."""
+        return any(
+            shown.obj.kind == SLIDER and shown.index in self.followed
+            for shown in going_on
+        )
 
     def shows(self, index: int) -> bool:
         """Whether a note keeps its approach circle even with HD."""
@@ -250,9 +259,9 @@ class Painter:
         if len(pixels) == 1:  # A line needs two points to be drawn.
             pixels = np.repeat(pixels, 2, axis=0)
         self._body(shown, pixels, alpha)
-        for tick in effects.ticks(shown.obj, self.now):
-            spot = self.style.to_pixels(tick)
-            drawing.ring(self.image, spot, 1.6, (230,) * 3, -1, alpha)
+        for dot, clear in effects.ticks(shown.obj, self.now, self.style):
+            spot = self.style.to_pixels(dot)
+            drawing.ring(self.image, spot, 1.6, (230,) * 3, -1, clear)
         for end in _visible_arrows(shown.obj, self.now, self.style):
             self._reverse_arrow(pixels if end else pixels[::-1], alpha)
 
@@ -325,7 +334,8 @@ class Painter:
             inner, edge = style.radius * OUTLINE_RATIO, self._outline(shown)
             drawing.ring(self.image, ball, inner, edge, self.line, 1)
         # The follow circle only shows while tracking.
-        if skin.follow_circle and self.play.holding and self._gone(shown):
+        followed = shown.index in self.play.followed
+        if skin.follow_circle and followed and self._gone(shown):
             size, alpha = effects.follow_circle(
                 (self.now - self.play.gone_ms[shown.index]) * style.rate,
                 (self.now - obj.end_ms) * style.rate,
@@ -373,6 +383,7 @@ def label_moment(
         if obj.kind == SLIDER and obj.start_ms < now < obj.end_ms:
             spot = style.to_pixels(obj.position_at(now))
             labels.ball(spot, _way_ahead(obj, now, style))
+            labels.cover([spot])
     _label_heads(labels, heads, now, style)
     return labels
 
@@ -397,9 +408,26 @@ def _label_bodies(labels: Labels, near, now, style: Style, play) -> None:
         path = _visible_path(slider, now, style)
         if len(path) < 2:
             continue
+        labels.cover(path)
         labels.body(path, clear)
+        for dot, shows in effects.ticks(slider, now, style):
+            labels.dot(style.to_pixels(dot), shows >= VISIBLE_ALPHA)
         for end in _visible_arrows(slider, now, style):
             labels.arrow(path[end], clear)
+
+
+def _head_alpha(obj: HitObject, now, style: Style, hidden: bool) -> float:
+    """How well a picture shows where to press.
+
+    With HD the head of a slider goes long before it is due, but its body
+    stays: at AR 10 it is even brightest then, and lies on top of the others.
+    """
+    alpha = style.alpha_of(max(0.0, obj.start_ms - now), hidden)
+    if not hidden or obj.kind != SLIDER:
+        return alpha
+    if obj.start_ms - now > style.preempt * HIDDEN_LEFT:
+        return alpha
+    return max(alpha, _body_alpha(obj, now, style, hidden))
 
 
 def _label_heads(labels: Labels, heads, now, style: Style) -> None:
@@ -407,7 +435,7 @@ def _label_heads(labels: Labels, heads, now, style: Style) -> None:
     clear = []
     for obj, hidden in heads:
         remaining = max(0.0, obj.start_ms - now)
-        alpha = style.alpha_of(remaining, hidden)
+        alpha = _head_alpha(obj, now, style, hidden)
         point = style.to_pixels((obj.x, obj.y))
         if alpha >= VISIBLE_ALPHA:
             approach = remaining / style.preempt
@@ -418,4 +446,5 @@ def _label_heads(labels: Labels, heads, now, style: Style) -> None:
             labels.ignore_head(point)
     for head in clear:
         labels.head(*head)
+        labels.cover([head[0]])
     labels.draw_heads()

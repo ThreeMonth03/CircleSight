@@ -22,9 +22,13 @@ from osu_vision.datasets.mods import at_speed, split_mods, with_mods
 from osu_vision.datasets.patterns import (
     EASY,
     HARD,
+    OWN_LEVEL,
+    PAIRS,
     Difficulty,
     Level,
     practice_chart,
+    with_dots,
+    with_doubles,
     with_spinner,
 )
 from osu_vision.datasets.stacking import perhaps_unshifted, stacked
@@ -44,12 +48,14 @@ from osu_vision.perception.perception import FLASHLIGHT, Eyes, Perception
 from osu_vision.simulation.game import Game
 from osu_vision.simulation.session import Delays, Moment, run
 from osu_vision.simulation.shared_eyes import Invitation, take_seat
-from osu_vision.training.teacher import Shake, Teacher, UnsteadyHands
+from osu_vision.training.teacher import Shake, Slip, Teacher, UnsteadyHands
 
 SHOWN_MS = 100  # So far ahead the teacher shows every command.
 FEWEST_NOTES = 4
 SECONDS = 8, 16
-LIBRARY_SHARE, SLOW_LIBRARY_SHARE = 0.65, 0.4  # The rest is generated.
+# The rest is generated. Every version since v7 practised more patterns and
+# fewer real maps, and missed more in those of 9 to 15 stars with HD.
+LIBRARY_SHARE, SLOW_LIBRARY_SHARE = 0.75, 0.4
 OWN_SKIN_SHARE = 0.7
 STEADY_SHARE = 0.15  # Of the games of the teacher.
 RATES = 30, 45, 45, 45, 60, 80, 120  # Pictures per second.
@@ -59,21 +65,35 @@ RATES = 30, 45, 45, 45, 60, 80, 120  # Pictures per second.
 SMOOTH_SHARE = 0.4
 BUSY_RATES = 25.0, 40.0
 SPINNER_SHARE = 0.12  # Of the games; few charts have one.
+# Few maps have double taps, but where they do each one breaks the combo. A
+# player that met them only by themselves pressed once for two in a real map.
+DOUBLED_SHARE = 0.15
+# Of the games: sliders that run at the same time, which only 40 of 2500 maps
+# have.
+OVERLAP_SHARE = 0.06
+DOTTED_SHARE = 0.25  # Charts whose sliders all get dots.
 # Each kind of mod is drawn by itself, so that every combination comes up.
-HIDDEN_CHANCE, FLASHLIGHT_CHANCE = 0.4, 0.12
+HIDDEN_CHANCE, FLASHLIGHT_CHANCE = 0.5, 0.12
 SIZES = {"": 0.45, "HR": 0.35, "EZ": 0.2}
 SPEEDS = {"": 0.45, "DT": 0.35, "HT": 0.2}
 CALM_SPEEDS = {"": 0.7, "HT": 0.3}
 # Some charts get values that no mod would give them, up to those of OD 10
-# and AR 10 with DT. EZ shows up to 16 notes at once on the busiest maps.
-OWN_VALUES_SHARE = 0.3
+# and AR 10 with DT, and down to AR 0 with HT, which shows notes for 2400 ms.
+# EZ shows up to 16 notes at once on the busiest maps.
+OWN_VALUES_SHARE = 0.4
 HIGHEST_RATE, HARSHEST = 11.0, 11.1
-MOST_AT_ONCE, SLOWEST_PREEMPT_MS = 18, 1800.0
+MOST_AT_ONCE, SLOWEST_PREEMPT_MS = 18, 2400.0
 # Only one chart in a hundred has 12 stars or more with its own values. Some
 # are hurried, up to the speed that DT can be set to and to streams as fast as
 # the fastest that people play.
-HURRIED_SHARE = 0.2
+HURRIED_SHARE = 0.3
 TOP_SPEED, SHORTEST_GAP_MS = 2.0, 42.0
+# Streams that nobody has mapped, of up to 1000 BPM: a note every 15 ms. Or
+# only two notes, up to 10 ms apart, which some maps do have.
+RUSH_SHARE, RUSHED_PAIRS = 0.1, 0.5
+RUSH = Level((320, 1000), (60, 180), (4, 40), (90, 200))
+RUSH_RATES = 9.5, 11.0  # Slower streams would bury each other,
+PAIR_RATES = 5.0, 11.0  # but pairs do not.
 # Few charts of the library are slow, but people play many that are.
 SLOW_SHARE = 0.3
 SLOW_FAMILIES = {
@@ -157,6 +177,7 @@ class Lesson:
         self._mind = player.begin() if player else None
         steady = rng.random() < STEADY_SHARE
         self._hands = None if steady else UnsteadyHands(Shake(), rng)
+        self._slip = Slip(rng)
 
     def decide(self, moment: Moment) -> Schedule:
         captured, journal = moment.captured_ms, self._situation.journal
@@ -168,8 +189,11 @@ class Lesson:
         shown = self._teacher.show(begin, SHOWN_MS)
         answer = write_down(shown, captured, begin, journal)
         self.pages.append(Page(captured, table, own, *answer))
-        if self._mind:
-            told = self._mind(captured, table, own)
+        told = self._mind(captured, table, own) if self._mind else None
+        slipped = self._slip.carry_out(self._teacher, begin, LENGTH_MS)
+        if slipped:
+            commands = slipped
+        elif told:
             commands = carry_out(told, captured, begin, journal)
         elif self._hands:
             commands = self._hands.carry_out(self._teacher, begin, LENGTH_MS)
@@ -198,10 +222,23 @@ def _real_chart(part: str, slow: bool, rng: np.random.Generator) -> Chart:
     return _excerpt(chart, rng.uniform(*SECONDS), rng)
 
 
-def _generated_chart(slow: bool, rng: np.random.Generator) -> Chart:
-    shares = SLOW_FAMILIES if slow else FAMILY_SHARES
-    chances = np.array(list(shares.values()))
-    family = str(rng.choice(list(shares), p=chances / chances.sum()))
+def _usual_chart(part: str, slow: bool, rng: np.random.Generator) -> Chart:
+    """A real chart, one with sliders that overlap, or any other."""
+    if rng.random() < OVERLAP_SHARE:
+        return _generated_chart(slow, rng, "overlap")
+    if rng.random() < (SLOW_LIBRARY_SHARE if slow else LIBRARY_SHARE):
+        return _real_chart(part, slow, rng)
+    return _generated_chart(slow, rng)
+
+
+def _generated_chart(
+    slow: bool, rng: np.random.Generator, family: str = ""
+) -> Chart:
+    """A chart of this family, or of any."""
+    if not family:
+        shares = SLOW_FAMILIES if slow else FAMILY_SHARES
+        chances = np.array(list(shares.values()))
+        family = str(rng.choice(list(shares), p=chances / chances.sum()))
     any_rate, any_size = rng.random() < 0.3, rng.random() < 0.2
     rates = (1, 8.5) if slow else (0, 10.3) if any_rate else (8, 10)
     difficulty = Difficulty(
@@ -209,6 +246,21 @@ def _generated_chart(slow: bool, rng: np.random.Generator) -> Chart:
         float(rng.uniform(*((2, 10) if any_size else (3, 5.5)))),
     )
     level = CALM if slow else EASY if rng.random() < 0.4 else HARD
+    level = OWN_LEVEL.get(family, level)
+    seconds = rng.uniform(*SECONDS)
+    return practice_chart(family, rng, seconds, level, difficulty)
+
+
+def rush(rng: np.random.Generator) -> Chart:
+    """Notes that follow faster than people play them, up to the limit."""
+    family, level, rates = (
+        ("pair", PAIRS, PAIR_RATES)
+        if rng.random() < RUSHED_PAIRS
+        else ("stream", RUSH, RUSH_RATES)
+    )
+    difficulty = Difficulty(
+        float(rng.uniform(*rates)), float(rng.uniform(3, 5.5))
+    )
     seconds = rng.uniform(*SECONDS)
     return practice_chart(family, rng, seconds, level, difficulty)
 
@@ -252,19 +304,21 @@ def sample_game(part: str, rng: np.random.Generator) -> Game:
     """Any map, mods and look that the player may meet."""
     slow = rng.random() < SLOW_SHARE
     calm = slow and rng.random() < 0.5
-    mods = draw_mods(rng, calm)
-    library = SLOW_LIBRARY_SHARE if slow else LIBRARY_SHARE
-    if rng.random() < library:
-        chart = _real_chart(part, slow, rng)
+    if not slow and rng.random() < RUSH_SHARE:
+        chart, mods = rush(rng), "HD" if rng.random() < HIDDEN_CHANCE else ""
     else:
-        chart = _generated_chart(slow, rng)
+        chart, mods = _usual_chart(part, slow, rng), draw_mods(rng, calm)
     if rng.random() < SPINNER_SHARE:
         chart = with_spinner(chart, rng)
+    if rng.random() < DOTTED_SHARE:
+        chart = with_dots(chart, rng)
     chart = with_mods(chart, mods)
     if not calm and rng.random() < HURRIED_SHARE:
         chart = hurried(chart, rng)
     if rng.random() < OWN_VALUES_SHARE:
         chart = with_own_values(chart, rng)
+    if not calm and rng.random() < DOUBLED_SHARE:
+        chart = with_doubles(chart, rng)
     chart = perhaps_unshifted(chart, rng)
     style = _look(chart, rng)
     names = split_mods(mods)
@@ -283,10 +337,14 @@ def _look(chart: Chart, rng: np.random.Generator) -> Style:
 def sample_delays(rng: np.random.Generator) -> Delays:
     """A computer with time to spare, or one that is busy with the game."""
     if rng.random() < SMOOTH_SHARE:
-        return Delays(fps=float(rng.choice(RATES)))
+        return Delays(
+            fps=float(rng.choice(RATES)),
+            screen_more_ms=float(rng.uniform(0, 5)),
+        )
     return Delays(
         fps=float(rng.uniform(*BUSY_RATES)),
         jitter_ms=float(rng.uniform(4, 14)),
+        screen_more_ms=float(rng.uniform(4, 12)),
         wait_ms=float(rng.uniform(20, 50)),
         think_ms=float(rng.uniform(17, 32)),
         think_jitter_ms=float(rng.uniform(2, 6)),

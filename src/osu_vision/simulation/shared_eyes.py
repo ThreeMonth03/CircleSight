@@ -28,9 +28,10 @@ from osu_vision.perception.rings import ANGLES, RADII
 SPAWN = get_context("spawn")
 MOST_AT_ONCE = 48  # Games per batch.
 MOST_SPOTS = 32  # Unrolled pictures per question; the rest is asked after.
-# Without an answer for so many waits of a second, something is broken. They
-# are counted, because time also goes by while the exam itself is paused.
-PATIENCE, WAIT_S = 120, 1.0
+# A card that stopped hangs up, and every game notices at once. One that is
+# only slow, because other programs use it too, may take many waits of a
+# second. They are counted, because time also goes by during a pause.
+PATIENCE, WAIT_S = 1800, 1.0
 IDLE_S = 0.02
 DEPTH = 3 * len(HISTORY_LAGS_MS)
 # What a game asks: find the notes, or read their rings.
@@ -81,11 +82,16 @@ class _Asking:
         self._card = invitation.cards[seat]
 
     def _ask(self, what: bytes) -> None:
-        self._card.send_bytes(what)
-        for _ in range(PATIENCE):
-            if self._card.poll(WAIT_S):
-                self._card.recv_bytes()
-                return
+        try:
+            self._card.send_bytes(what)
+            for _ in range(PATIENCE):
+                if self._card.poll(WAIT_S):
+                    self._card.recv_bytes()
+                    return
+        except (EOFError, ConnectionError) as error:
+            raise ConnectionError(
+                "The shared graphics card stopped"
+            ) from error
         raise TimeoutError("The shared graphics card gave no answer")
 
 
@@ -171,6 +177,14 @@ class SharedEyes:
         self._thread.join()
 
     def _serve(self) -> None:
+        """Answer until closed. After an error too, no game waits in vain."""
+        try:
+            self._answer()
+        finally:
+            for game in self._games:
+                game.close()
+
+    def _answer(self) -> None:
         waiting: dict[bytes, list[int]] = {LOOK: [], READ: []}
         answer = {LOOK: self._look, READ: self._read}
         while not self._closing.is_set():

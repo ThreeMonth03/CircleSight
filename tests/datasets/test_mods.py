@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -70,6 +72,26 @@ def test_hidden_notes_are_labelled_only_while_they_can_be_seen():
     spared = head_at(0.2, first_visible=True)
     assert spared.target[HEAD].max() == 1
     assert spared.target[HIDDEN].max() == 0
+
+
+def test_with_hidden_the_body_of_a_slider_still_tells_where_it_begins():
+    """It outlasts the head, but goes too when notes stay for long."""
+    path = np.linspace([100, 50], [200, 50], 20).astype(np.float32)
+    slider = HitObject(SLIDER, 100, 50, 3000, 3050, path=path)
+    for approach_rate, told in ((10, True), (3, False)):
+        target = Chart("t", 4, approach_rate, 8, [slider])
+        style = lab_style(np.random.default_rng(0), target)
+        style = replace(style, hidden=True)
+        timeline = Timeline(target)
+        play = Play(timeline)
+        play.first_visible = False
+        now = 3000 - 0.2 * target.preempt_ms
+        labels = label_moment(timeline, now, style, play)
+        cells = np.argwhere(labels.target[HEAD] == 1)
+        assert len(cells) == told
+        for cell in map(tuple, cells):
+            assert labels.target[APPROACH][cell] == pytest.approx(0.2)
+            assert labels.target[HIDDEN][cell] == 1
 
 
 def test_nothing_outside_the_flashlight_is_asked_for():

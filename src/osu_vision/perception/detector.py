@@ -16,6 +16,8 @@ from osu_vision.frame import (
     BALL,
     BODY,
     CHANNELS,
+    DOT,
+    DOT_ROW,
     DOUBT,
     HEAD,
     HIDDEN,
@@ -39,7 +41,8 @@ FINER = 2  # Output cells per side of one stride-4 feature.
 ARM_UNIT_PX = 8.0  # Being so far off costs as much as not seeing a slider.
 BODY_WEIGHT = 4  # A gap in a body stops the walk along it.
 # A batch that shows hardly any arrows or bodies must not shout about them.
-FEWEST_ARROWS, FEWEST_CELLS = 8, 200
+FEWEST_ARROWS, FEWEST_CELLS, FEWEST_DOTS = 8, 200, 20
+NOTHING = -4.0  # Log odds to begin with, since almost every cell is empty.
 
 
 @dataclass(frozen=True)
@@ -88,9 +91,10 @@ class ObjectDetector(nn.Module):
         self.head = nn.Sequential(
             _block(previous, widths[2]), output, nn.PixelShuffle(FINER)
         )
-        # Start from "nothing here", since almost every cell is empty.
         with torch.no_grad():
-            output.get_parameter("bias")[: MAPS.stop * FINER**2] = -4.0
+            bias = output.get_parameter("bias")
+            bias[: MAPS.stop * FINER**2] = NOTHING
+            bias[DOT * FINER**2 :] = NOTHING
 
     def forward(self, x):
         skips = []
@@ -169,6 +173,14 @@ def detector_loss(output, target, weight):
     return (
         _heatmap_loss(output, target, weight, NOTES)
         + _heatmap_loss(output, target, weight, ARROW, FEWEST_ARROWS)
+        + 0.5
+        * _heatmap_loss(
+            output[:, DOT:],
+            target[:, DOT:],
+            weight[:, DOT_ROW:],
+            slice(None),
+            FEWEST_DOTS,
+        )
         + offsets.sum() / located.sum().clamp(min=1)
         + 8 * (error * closeness * heads).sum() / head_count
         + 0.2 * likelihood.sum() / head_count
@@ -188,12 +200,22 @@ def save_detector(path, model: ObjectDetector) -> None:
     torch.save(content, path)
 
 
+def _with_dots(weights: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """A detector from before the dots goes on without telling any."""
+    for name, value in (("head.1.weight", 0.0), ("head.1.bias", NOTHING)):
+        known = weights[name]
+        missing = CHANNELS * FINER**2 - len(known)
+        new = known.new_full((missing, *known.shape[1:]), value)
+        weights[name] = torch.cat([known, new])
+    return weights
+
+
 def load_detector(path, device) -> ObjectDetector:
     checkpoint = torch.load(path, map_location=device, weights_only=True)
     if checkpoint.get("task") != TASK:
         raise ValueError(f"{path} is not an {TASK} checkpoint")
     model = ObjectDetector(Shape(**checkpoint["shape"])).to(device)
-    model.load_state_dict(checkpoint["model"])
+    model.load_state_dict(_with_dots(checkpoint["model"]))
     return model.eval()
 
 

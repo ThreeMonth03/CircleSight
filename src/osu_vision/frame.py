@@ -29,7 +29,14 @@ TURNS, WAY_DOUBT = WAY.stop, WAY.stop + 1  # Whether it comes back from there.
 # close by, so whole sliders are followed step by step.
 ARM_PX = 16.0
 ARMS = slice(WAY_DOUBT + 1, WAY_DOUBT + 5)
-CHANNELS = ARMS.stop
+# The dots on the way of a slider, a heatmap as well. The game counts a slider
+# as followed if the ball is held at every dot, turn and end, and where a body
+# touches itself only the dots show the way.
+DOT = ARMS.stop
+CHANNELS = DOT + 1
+# How much each cell counts is told for the maps and then for the dots.
+DOT_ROW = MAPS.stop
+JUDGED = DOT_ROW + 1
 
 # An approach ring is a picture that shrinks from four times the size of its
 # note to its size, and the line in it lies a little inside its edge. Measured

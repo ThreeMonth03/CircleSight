@@ -1,4 +1,5 @@
 from dataclasses import replace
+from itertools import pairwise
 
 import numpy as np
 import pytest
@@ -14,7 +15,10 @@ from osu_vision.datasets.clips import sample_clips
 from osu_vision.datasets.patterns import (
     FAMILIES,
     HARD,
+    blanket,
     practice_chart,
+    with_dots,
+    with_doubles,
     with_spinner,
 )
 from osu_vision.datasets.stacking import (
@@ -42,7 +46,9 @@ def test_charts_are_playable_and_repeatable(family):
         vars(o)["start_ms"] for o in second.objects
     ]
     for before, after in zip(first.objects, first.objects[1:], strict=False):
-        assert after.start_ms >= before.end_ms - 1e-6
+        # Only one family has notes while a slider is still running.
+        earliest = before.start_ms if family == "overlap" else before.end_ms
+        assert after.start_ms >= earliest - 1e-6
         assert 0 <= after.x <= 512 and 0 <= after.y <= 384
 
 
@@ -89,6 +95,46 @@ def test_a_heap_is_made_of_short_sliders_that_lie_on_each_other():
     assert np.median([o.end_ms - o.start_ms for o in sliders]) < 120
     _, steps = gaps("heap")
     assert 8 < np.median(steps) < 60
+
+
+def test_a_slider_pile_is_many_short_sliders_almost_on_one_spot():
+    chart = practice_chart("slider pile", np.random.default_rng(3), 60)
+    sliders = [o for o in chart.objects if o.kind == SLIDER]
+    assert len(sliders) > 0.6 * len(chart.objects)
+    beats, steps = gaps("slider pile")
+    assert np.median(beats) == pytest.approx(0.25)
+    assert np.median(steps) < 8
+
+
+def test_overlapping_sliders_run_together_and_stay_on_the_field():
+    chart = practice_chart("overlap", np.random.default_rng(3), 120)
+    sliders = [o for o in chart.objects if o.kind == SLIDER]
+    others = [
+        sum(s.start_ms <= o.start_ms < s.end_ms for s in sliders if s is not o)
+        for o in chart.objects
+    ]
+    assert np.mean(np.array(others) > 0) > 0.4
+    assert max(others) >= 5
+    starts = [o.start_ms for o in chart.objects]
+    assert starts == sorted(starts)
+    paths = np.concatenate([o.path for o in sliders])
+    # A few of a blanket stick out a little, as they do in real maps.
+    assert (paths > -64).all() and (paths < (576, 448)).all()
+
+
+def test_notes_come_below_a_blanket_of_long_sliders(monkeypatch):
+    """Their heads lie on the bodies of sliders that began before."""
+    monkeypatch.setitem(FAMILIES, "overlap", {blanket: 1.0})
+    chart = practice_chart("overlap", np.random.default_rng(3), 60)
+    covered = []
+    for number, note in enumerate(chart.objects):
+        above = [
+            np.hypot(*(o.path - (note.x, note.y)).T).min()
+            for o in chart.objects[:number]
+            if o.kind == SLIDER and o.end_ms > note.start_ms
+        ]
+        covered.append(min(above, default=np.inf) < 25)
+    assert np.mean(covered) > 0.5
 
 
 def test_some_practised_charts_do_not_shift_their_stacks():
@@ -174,3 +220,38 @@ def test_a_spinner_takes_the_place_of_the_notes_there():
             obj.end_ms < spinner.start_ms or obj.start_ms > spinner.end_ms
             for obj in others
         )
+
+
+def test_double_taps_come_up_among_the_notes_that_were_there():
+    rng, apart = np.random.default_rng(3), []
+    for _ in range(40):
+        before = practice_chart("mixed", rng, 8)
+        chart = with_doubles(before, rng)
+        kept = {id(obj) for obj in before.objects}
+        assert kept <= {id(obj) for obj in chart.objects}
+        times = [obj.start_ms for obj in chart.objects]
+        assert times == sorted(times)
+        for first, second in pairwise(chart.objects):
+            if id(second) not in kept:
+                assert 10 <= second.start_ms - first.start_ms <= 35
+                far = np.hypot(second.x - first.x, second.y - first.y)
+                apart.append(far / chart.radius)
+    assert len(apart) > 100
+    assert max(apart) <= 3.001
+    assert np.mean(np.array(apart) > 1) > 0.2
+
+
+def test_every_slider_that_is_long_enough_gets_dots_and_nothing_else_changes():
+    rng = np.random.default_rng(3)
+    before = practice_chart("extreme slider", rng, 20)
+    after = with_dots(before, rng)
+    dotted = 0
+    for old, new in zip(before.objects, after.objects, strict=True):
+        assert replace(new, dots_ms=old.dots_ms) == old or old.kind == SLIDER
+        assert (new.start_ms, new.end_ms) == (old.start_ms, old.end_ms)
+        assert all(old.start_ms < dot < old.end_ms for dot in new.dots_ms)
+        span = (old.end_ms - old.start_ms) / old.slides
+        if old.kind == SLIDER and span > 320:
+            assert new.dots_ms
+            dotted += 1
+    assert dotted

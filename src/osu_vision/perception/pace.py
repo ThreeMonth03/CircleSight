@@ -13,11 +13,15 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from osu_vision.perception.ball_circles import BallCircles
 from osu_vision.perception.reading import Detection
 
 SAME_PX, ALONE_PX = 3.0, 8.0
 LOST_MS = 60.0  # A note unseen for so long is finished.
-CLEAR, CLEAR_HIDDEN = (0.08, 0.9), (0.45, 0.85)  # Approaches that read well.
+# Approaches that read well. In the real game a note that is still coming in
+# with HD reads too early: up to 0.85, notes seemed to stay 11 % shorter in
+# four plays; up to 0.75, 2 %.
+CLEAR, CLEAR_HIDDEN = (0.08, 0.9), (0.4, 0.75)
 # A background that shows during breaks holds shapes that look like notes, but
 # they score about 0.5. Of the real notes, 99 in 100 score more than this.
 SURE = 0.6
@@ -25,9 +29,19 @@ GROWN = 0.03  # An approach that rises by more belongs to another note.
 FEWEST_LOOKS, MOST_BENT = 4, 0.02
 # How far a note must be followed. Notes with HD that hide each other look like
 # one, whose fading stands still or jumps before long.
-LEAST_WAY, LEAST_WAY_HIDDEN = 0.12, 0.28
+LEAST_WAY, LEAST_WAY_HIDDEN = 0.12, 0.24
 POSSIBLE_MS = 150.0, 3000.0
-REMEMBERED, SURPRISED, OTHER_MAP = 16, 4, 0.15
+# One ring tells this time fairly well, one note that fades badly. But a whole
+# song of fading notes is off by a few percent only, always to the same side.
+RINGS, FADES = 16, 200
+SURPRISED, OTHER_MAP = 4, 0.15  # So many rings in a row, so far off.
+FADES_SURPRISED, OTHER_FADES = 8, 0.2
+# With HD the first note of a map still has its ring. One that shows after so
+# many notes have faded is a misreading, unless nothing came up for long.
+SETTLED, BETWEEN_MAPS_MS = 8, 10_000.0
+LIKELY = 1.25  # A ring that is further from the fading notes is wrong.
+# A short stay leaves few looks at a ring. At this one, both count the same.
+EVEN_MS = 300.0
 
 
 @dataclass
@@ -35,6 +49,7 @@ class _Watched:
     x: float
     y: float
     least_way: float
+    fades: bool
     looks: list[tuple[float, float]] = field(default_factory=list)
 
     def is_at(self, head: Detection, within_px: float) -> bool:
@@ -61,27 +76,55 @@ class Pace:
 
     def __init__(self):
         self._watched: list[_Watched] = []
-        self._stays: deque[float] = deque(maxlen=REMEMBERED)
+        self._rings: deque[float] = deque(maxlen=RINGS)
+        self._fades: deque[float] = deque(maxlen=FADES)
+        self._circles = BallCircles()
+        self._rings_in_a_row = 0
+        self._odd_ring: float | None = None  # Perhaps of the next map.
+        self._faded_ms = np.inf  # When the last note that fades came up.
 
     @property
     def ms(self) -> float | None:
         """From the first sight of a note until it is due, once known."""
-        return float(np.median(self._stays)) if self._stays else None
+        if not self._fades:
+            return float(np.median(self._rings)) if self._rings else None
+        faded = float(np.median(self._fades))
+        near = [r for r in self._rings if 1 / LIKELY < r / faded < LIKELY]
+        if not near:
+            return faded
+        trust = 1 / (1 + (EVEN_MS / faded) ** 3)
+        return faded + trust * (float(np.median(near)) - faded)
 
-    def add(self, now_ms: float, heads: Sequence[Detection]) -> None:
+    def add(
+        self,
+        now_ms: float,
+        heads: Sequence[Detection],
+        balls: Sequence[Detection] = (),
+    ) -> None:
+        self._circles.add(now_ms, balls)
         for head in heads:
-            first, last = CLEAR_HIDDEN if head.hidden else CLEAR
-            clear = first < head.approach < last and head.score > SURE
-            if clear and self._alone(head, heads):
+            if self._is_clear(head) and self._alone(head, heads):
                 self._look(now_ms, head)
         finished = [
             one for one in self._watched if now_ms - one.looks[-1][0] > LOST_MS
         ]
         for one in finished:
             self._watched.remove(one)
-            stay = _stay_of(one)
-            if stay is not None:
-                self._learn(stay)
+            stay, came_ms = _stay_of(one), one.looks[0][0]
+            if one.fades:
+                self._faded_ms = came_ms
+            if stay is None:
+                continue
+            if one.fades:
+                self._learn_fade(stay)
+            else:
+                self._learn_ring(stay, came_ms)
+
+    def _is_clear(self, head: Detection) -> bool:
+        first, last = CLEAR_HIDDEN if head.hidden else CLEAR
+        if not first < head.approach < last or head.score <= SURE:
+            return False
+        return head.hidden or not self._circles.near(head)
 
     def _alone(self, head: Detection, heads: Sequence[Detection]) -> bool:
         near = [
@@ -98,15 +141,46 @@ class Pace:
                 return
         least = LEAST_WAY_HIDDEN if head.hidden else LEAST_WAY
         looks = [(now_ms, head.approach)]
-        self._watched.append(_Watched(head.x, head.y, least, looks))
+        self._watched.append(
+            _Watched(head.x, head.y, least, head.hidden, looks)
+        )
 
-    def _learn(self, stay: float) -> None:
-        """Several surprises in a row mean that another map has begun."""
-        self._stays.append(stay)
-        latest = np.array(self._stays)[-SURPRISED:]
-        known = self.ms or stay
-        apart = latest / known - 1
-        if len(self._stays) > 2 * SURPRISED and (
-            (apart > OTHER_MAP).all() or (apart < -OTHER_MAP).all()
-        ):
-            self._stays = deque(latest.tolist(), maxlen=REMEMBERED)
+    def _learn_ring(self, stay: float, came_ms: float) -> None:
+        self._rings_in_a_row += 1
+        if came_ms - self._faded_ms > BETWEEN_MAPS_MS:
+            self._begin_map()
+        if len(self._fades) >= SETTLED:
+            if self._rings_in_a_row < SURPRISED:
+                self._odd_ring = stay
+                return
+            self._begin_map()  # One without HD.
+        self._rings.append(stay)
+        if _all_differ(self._rings, SURPRISED, OTHER_MAP):
+            self._begin_map(rings=list(self._rings)[-SURPRISED:])
+
+    def _learn_fade(self, stay: float) -> None:
+        self._rings_in_a_row = 0
+        self._fades.append(stay)
+        if _all_differ(self._fades, FADES_SURPRISED, OTHER_FADES):
+            self._begin_map(
+                rings=[self._odd_ring] if self._odd_ring else [],
+                fades=list(self._fades)[-FADES_SURPRISED:],
+            )
+
+    def _begin_map(
+        self, rings: Sequence[float] = (), fades: Sequence[float] = ()
+    ) -> None:
+        self._rings = deque(rings, maxlen=RINGS)
+        self._fades = deque(fades, maxlen=FADES)
+        self._odd_ring = None
+        if not fades:
+            self._faded_ms = np.inf
+
+
+def _all_differ(stays: Sequence[float], latest: int, share: float) -> bool:
+    """Whether the latest all lie on the same side of those before them."""
+    if len(stays) <= 2 * latest:
+        return False
+    known = list(stays)
+    apart = np.array(known[-latest:]) / np.median(known) - 1
+    return bool((apart > share).all() or (apart < -share).all())

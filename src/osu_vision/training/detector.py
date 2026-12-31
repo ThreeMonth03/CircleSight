@@ -30,7 +30,7 @@ from osu_vision.frame import (
     CHANNELS,
     HEIGHT,
     HISTORY_LAGS_MS,
-    MAPS,
+    JUDGED,
     WIDTH,
 )
 from osu_vision.paths import CAPTURED
@@ -100,7 +100,7 @@ def _room_for(count: int, channels: int) -> Arrays:
     return (
         np.empty((count, HEIGHT, WIDTH, channels), np.uint8),
         np.empty((count, CHANNELS, ROWS, COLUMNS), np.float16),
-        np.empty((count, MAPS.stop, ROWS, COLUMNS), np.uint8),
+        np.empty((count, JUDGED, ROWS, COLUMNS), np.uint8),
     )
 
 

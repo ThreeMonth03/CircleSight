@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from itertools import zip_longest
 
 import numpy as np
 
@@ -25,9 +26,27 @@ from osu_vision.datasets.beatmap import (
 FIELD = np.array([512.0, 384.0])
 MARGIN = 24.0
 SPINNER_MS = 300.0, 6000.0  # From the shortest to a long one.
+# From one note of a double tap to the other, in time and in note radii. Most
+# maps put both on one spot, but one in ten of theirs are over 2 radii apart.
+DOUBLED_MS, DOUBLED_APART = (10.0, 35.0), 3.0
+DOTTED_MS = 50.0, 300.0  # Between two dots of one slider.
+DOUBLED_CHANCE, ON_ONE_SPOT = (0.05, 0.5), 0.4
 
 # In beats, and mostly quarters: fifths and thirds are rare but do occur.
 PILE_GAPS = 0.25, 0.5, 1 / 3, 1 / 6, 0.2, 0.125
+
+# Sliders that begin while others run: how many at once, and in beats how long
+# after one another they begin and how long they last. Many end together.
+AT_ONCE, BEGIN_APART, LAST_BEATS = (2, 9), (0.25, 0.5, 1.0), (1.0, 8.0)
+CROWD, CROWD_SHARE = (9, 21), 0.25  # Sometimes there are far more.
+END_TOGETHER = 0.4
+# From one head to the next: no farther than a fast hand gets in that time.
+CROWDED_PX, REACHED_PX_MS = (30.0, 280.0), 1.6
+# A blanket: how many sliders lie side by side and how close, and how many
+# notes come below them.
+LAYERS, SIDE_BY_SIDE_PX, BELOW = (2, 8), (12.0, 60.0), (4, 17)
+# Dots of several sliders come on the same beat, and only one can be had.
+WITHOUT_DOTS = 0.7
 
 # From one pair to the next. Much longer than a pair, so that only the pair
 # itself is hard.
@@ -46,6 +65,10 @@ class Level:
 
 EASY = Level((90, 150), (60, 180), (12, 30), (90, 200))
 HARD = Level((160, 290), (140, 330), (10, 65), (140, 380))
+
+# Two keys almost together, down to 10 ms apart. The spots may differ a little.
+PAIRS = Level((250, 1500), (60, 250), (-25, 25), (90, 200))
+OWN_LEVEL = {"pair": PAIRS}  # Families that need another one than the rest.
 
 
 class Writer:
@@ -82,6 +105,19 @@ class Writer:
             self.heading += self.rng.uniform(0.4, 1.2)
         self.spot = np.clip(goal, MARGIN, FIELD - MARGIN)
 
+    def room(self, length: float) -> tuple[np.ndarray, float]:
+        """A way on which a slider of this length stays on the field.
+
+        Where there is none, the slider gets as short as it has to be.
+        """
+        while True:
+            heading = self.rng.uniform(0, 2 * np.pi)
+            step = np.array([np.cos(heading), np.sin(heading)])
+            end = self.spot + length * step
+            if (end >= 0).all() and (end <= FIELD).all():
+                return step, length
+            length *= 0.95
+
     def circle(self) -> None:
         x, y = map(float, self.spot)
         self.objects.append(
@@ -91,17 +127,29 @@ class Writer:
     def slider(self, beats: float, length: float, slides=1, bend=0.0) -> None:
         """Add a slider whose whole duration is `beats`, and stay on it."""
         step = np.array([np.cos(self.heading), np.sin(self.heading)])
-        side = np.array([-step[1], step[0]])
         # Turn towards the centre when the body would leave the field.
         if ((self.spot + step * length - FIELD / 2) * step).sum() > 200:
-            step, side = -step, -side
+            step = -step
+        self.bent(step, beats, length, slides, bend)
+
+    def bent(
+        self,
+        step: np.ndarray,
+        beats: float,
+        length: float,
+        slides: int,
+        bend: float,
+        dot_ms: float | None = None,
+    ) -> None:
+        """Add a slider that goes this way, with a dot on every beat."""
+        side = np.array([-step[1], step[0]])
         middle = self.spot + step * length / 2 + side * bend * length
         end = self.spot + step * length
         curve = "B" + "".join(
             f"|{p[0]:.1f}:{p[1]:.1f}" for p in np.clip([middle, end], 0, FIELD)
         )
         path = slider_path(curve, self.spot.round(1), length)
-        self.along(path, beats * self.beat_ms, slides, self.beat_ms)
+        self.along(path, beats * self.beat_ms, slides, dot_ms or self.beat_ms)
 
     def along(
         self, path: np.ndarray, lasts_ms: float, slides: int, dot_ms: float
@@ -199,13 +247,16 @@ def uneven_pile(w: Writer) -> None:
 
 
 def pair(w: Writer) -> None:
-    """Two notes on one spot a quarter apart, and time to breathe after them.
+    """Two notes a quarter apart, on one spot or nearly, and then a rest.
 
     At a high tempo both keys go down almost together.
     """
     for _ in range(w.rng.integers(2, 7)):
         w.circle()
         w.wait(0.25)
+        if any(w.level.stream_px):
+            apart = max(0.0, w.rng.uniform(*w.level.stream_px))
+            w.move(apart, w.rng.uniform(0, 6.3))
         w.circle()
         w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
         w.wait(PAIR_REST_MS / w.beat_ms)
@@ -230,6 +281,24 @@ def heap(w: Writer) -> None:
             w.circle()
             w.wait(gap)
     w.spot = middle
+    w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
+
+
+def slider_pile(w: Writer) -> None:
+    """Very short sliders that begin on one spot, or creep along slowly.
+
+    Each hides the next, so that soon only the rhythm tells when to press.
+    """
+    creeps = w.rng.uniform(1, 8) if w.rng.random() < 0.6 else 0.0
+    creeping, way = w.heading, w.rng.uniform(0, 2 * np.pi)
+    lasts, length = w.rng.uniform(0.3, 0.8) * 0.25, w.rng.uniform(10, 70)
+    for _ in range(w.rng.integers(8, 49)):
+        head, w.heading = w.spot, way
+        w.slider(lasts, length)
+        w.wait(0.25 - lasts)
+        w.spot, w.heading = head, creeping
+        w.move(creeps, w.rng.normal(0, 0.05))
+        creeping = w.heading
     w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
 
 
@@ -276,6 +345,81 @@ def extreme_sliders(w: Writer) -> None:
         lasts_ms = slides * length / w.rng.uniform(1.2, 3.0)
     w.slider(lasts_ms / w.beat_ms, length, slides, w.rng.uniform(-0.5, 0.5))
     w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
+    w.wait(w.rng.choice([0.5, 1.0]))
+
+
+def overlapping_sliders(w: Writer) -> None:
+    """Sliders that begin while others still run, and circles among them.
+
+    One key serves all, so the cursor goes from the end of one to the next.
+    Hardly any chart has them, but those that do have up to dozens at once.
+    """
+    first_ms, apart = w.now, float(w.rng.choice(BEGIN_APART))
+    crowd = w.rng.random() < CROWD_SHARE
+    count = int(w.rng.integers(*(CROWD if crowd else AT_ONCE)))
+    together = w.rng.random() < END_TOGETHER
+    longest = max(w.rng.uniform(*LAST_BEATS), apart * count)
+    dot_ms = np.inf if w.rng.random() < WITHOUT_DOTS else w.beat_ms
+    farthest = min(CROWDED_PX[1], REACHED_PX_MS * apart * w.beat_ms)
+    last_ms = first_ms
+    for number in range(count):
+        head = w.spot
+        w.now = first_ms + number * apart * w.beat_ms
+        if number and w.rng.random() < 0.15:
+            w.circle()
+        else:
+            beats = longest - number * apart
+            if not together:
+                beats = w.rng.uniform(min(apart, LAST_BEATS[0]), longest)
+            slides = int(w.rng.choice([1, 1, 1, 2]))
+            speed = w.rng.uniform(*w.level.slider_px_beat)
+            length = float(np.clip(speed * beats / slides, 20, 420))
+            step, length = w.room(length)
+            bend = w.rng.uniform(-0.2, 0.2)
+            w.bent(step, beats, length, slides, bend, dot_ms)
+        last_ms, w.spot = max(last_ms, w.now), head
+        distance = w.rng.uniform(CROWDED_PX[0], max(CROWDED_PX[0], farthest))
+        w.move(distance, w.rng.uniform(0, 2 * np.pi))
+    w.now = last_ms
+    w.wait(w.rng.choice([0.5, 1.0]))
+
+
+def blanket(w: Writer) -> None:
+    """Long sliders side by side, and notes that lie below them.
+
+    What comes later is drawn below, so that only the approach circles of
+    these notes can be seen.
+    """
+    first_ms, apart = w.now, float(w.rng.choice(BEGIN_APART[:2]))
+    step, length = w.room(float(w.rng.uniform(180, 420)))
+    side = np.array([-step[1], step[0]]) * w.rng.uniform(*SIDE_BY_SIDE_PX)
+    if ((w.spot - FIELD / 2) * side).sum() > 0:
+        side = -side  # Towards the middle, where there is room.
+    layers, below = w.rng.integers(*LAYERS), w.rng.integers(*BELOW)
+    lasts = float((layers + below) * apart + w.rng.uniform(0, 2))
+    corner = w.spot
+    for number in range(layers):
+        w.now = first_ms + number * apart * w.beat_ms
+        w.spot = np.clip(corner + number * side, 0, FIELD)
+        w.bent(step, lasts - number * apart, length, 1, 0.0, np.inf)
+    end_ms = w.now
+    w.spot = corner + step * length * w.rng.uniform(0, 1)
+    farthest = REACHED_PX_MS * apart * w.beat_ms
+    for number in range(layers, layers + below):
+        # Anywhere below, but not too far from the last one.
+        goal = corner + step * length * w.rng.uniform(0, 1)
+        goal = goal + side * w.rng.uniform(0, layers - 1)
+        away = goal - w.spot
+        share = min(1.0, farthest / max(1.0, float(np.hypot(*away))))
+        w.spot = head = np.clip(w.spot + away * share, 0, FIELD)
+        w.now = first_ms + number * apart * w.beat_ms
+        if w.rng.random() < 0.5:
+            w.circle()
+        else:
+            way, run = w.room(float(w.rng.uniform(30, 300)))
+            w.bent(way, w.rng.uniform(0.25, 3), run, 1, 0.0, np.inf)
+        end_ms, w.spot = max(end_ms, w.now), head
+    w.now = end_ms
     w.wait(w.rng.choice([0.5, 1.0]))
 
 
@@ -376,9 +520,11 @@ FAMILIES: dict[str, dict[Phrase, float]] = {
     "uneven pile": {uneven_pile: 0.75, pile: 0.1, jumps: 0.15},
     "pair": {pair: 1.0},
     "heap": {heap: 0.8, jumps: 0.2},
+    "slider pile": {slider_pile: 0.75, jumps: 0.25},
     "slider": {long_sliders: 0.65, kick_sliders: 0.2, buzz_slider: 0.15},
     "extreme slider": {extreme_sliders: 0.85, jumps: 0.15},
     "maze": {maze_slider: 0.6, jumps: 0.4},
+    "overlap": {overlapping_sliders: 0.5, blanket: 0.35, jumps: 0.15},
     "mixed": {
         jumps: 0.22,
         stream: 0.12,
@@ -441,3 +587,47 @@ def with_spinner(chart: Chart, rng: np.random.Generator) -> Chart:
     ]
     order = sorted([*others, spinner], key=lambda obj: obj.start_ms)
     return replace(chart, objects=order)
+
+
+def with_doubles(chart: Chart, rng: np.random.Generator) -> Chart:
+    """Let another circle follow some of them, too soon for the same finger.
+
+    The notes around stay, so double taps come up in the middle of anything.
+    """
+    gap_ms, chance = rng.uniform(*DOUBLED_MS), rng.uniform(*DOUBLED_CHANCE)
+    farthest = 0.0 if rng.random() < ON_ONE_SPOT else DOUBLED_APART
+    objects = []
+    for obj, after in zip_longest(chart.objects, chart.objects[1:]):
+        objects.append(obj)
+        room_ms = after.start_ms - obj.start_ms if after else np.inf
+        if obj.kind != CIRCLE or room_ms < 2 * gap_ms or rng.random() > chance:
+            continue
+        apart, way = (
+            rng.uniform(0, farthest) * chart.radius,
+            rng.uniform(0, 6.3),
+        )
+        x = float(np.clip(obj.x + apart * np.cos(way), 0, FIELD[0]))
+        y = float(np.clip(obj.y + apart * np.sin(way), 0, FIELD[1]))
+        when = obj.start_ms + gap_ms
+        objects.append(HitObject(CIRCLE, x, y, when, when))
+    return replace(chart, objects=objects)
+
+
+def with_dots(chart: Chart, rng: np.random.Generator) -> Chart:
+    """Put dots on every slider that lasts long enough for one.
+
+    Few sliders of real charts have any, but long and winding ones do.
+    """
+    every_ms = float(rng.uniform(*DOTTED_MS))
+    objects = [
+        replace(
+            obj,
+            dots_ms=dots_passed(
+                obj.start_ms, obj.end_ms, obj.slides, every_ms
+            ),
+        )
+        if obj.kind == SLIDER
+        else obj
+        for obj in chart.objects
+    ]
+    return replace(chart, objects=objects)

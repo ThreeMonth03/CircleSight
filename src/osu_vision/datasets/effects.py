@@ -16,6 +16,10 @@ SNAKE_SHARE = 1 / 3  # Of the approach time; then the whole slider shows.
 # Notes stay darker until they can be hit, which is 400 ms early.
 DIM, DIM_UNTIL_MS, UNDIM_MS = 195 / 255, 400.0, 100.0
 POINT_GAP, POINT_LEAD_MS = 32.0, 800.0  # Osu pixels between follow points.
+# Dots fade in this share of the approach time, or this long, plus half their
+# time since the last turn, before the ball gets there.
+DOT_SHARE, DOT_LATER_MS, DOT_FADE_MS = 0.66, 200.0, 150.0
+DOT_HIDES_MS = 1000.0  # With HD they fade away for as long, at most.
 
 
 def _slowing(progress: float) -> float:
@@ -66,17 +70,30 @@ def snaked(slider, now: float, preempt: float) -> tuple[float, float]:
     return (gone, 1.0) if slider.slides % 2 else (0.0, 1 - gone)
 
 
-def ticks(slider, now: float) -> list:
-    """The dots of a slider that are still to be collected."""
+def ticks(slider, now: float, style) -> list[tuple[np.ndarray, float]]:
+    """The dots of a slider that are still to be collected, and how clear.
+
+    Those of the first slide wait for a part of the approach time, later ones
+    come a little before the ball turns. Recordings confirm this, and with HD
+    that a dot has faded away by the time the ball gets there.
+    """
     span = (slider.end_ms - slider.start_ms) / slider.slides
-    until = slider.start_ms + span
-    if now > slider.start_ms and span > 0:
-        until += (now - slider.start_ms) // span * span
-    return [
-        slider.position_at(at_ms)
-        for at_ms in slider.dots_ms
-        if now < at_ms < until
-    ]
+    shown = []
+    for at_ms in slider.dots_ms:
+        if now >= at_ms or span <= 0:
+            continue
+        slides = (at_ms - slider.start_ms) // span
+        within = (at_ms - slider.start_ms - slides * span) * style.rate
+        early = DOT_LATER_MS if slides else DOT_SHARE * style.map_preempt
+        stays = within / 2 + early
+        left = (at_ms - now) * style.rate
+        alpha = min(1.0, (stays - left) / DOT_FADE_MS)
+        if style.hidden:
+            fades = max(1.0, min(stays - DOT_FADE_MS, DOT_HIDES_MS))
+            alpha = min(alpha, left / fades)
+        if alpha > 0:
+            shown.append((slider.position_at(at_ms), float(alpha)))
+    return shown
 
 
 def follow_points(first, second, now: float, style) -> list[tuple]:

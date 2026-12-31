@@ -7,14 +7,14 @@ too: what a note said 400 ms ago arrives turned by those 400 ms.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
 
 from osu_vision.learned import journal, notes
-from osu_vision.learned.answer import BINS, KNOTS, NOTED
+from osu_vision.learned.answer import BINS, KNOTS
 
 TASK = "player"
 SEATS = 1 + notes.HEADS + notes.BALLS  # The player itself comes first.
@@ -46,6 +46,7 @@ class PlayerShape:
     depth: int = 4
     pictures: int = 160  # How many of them it remembers, unless they are
     longest_ms: float = 3400.0  # older: at few pictures per second.
+    noted: int = 2  # The next presses that it tells.
 
 
 def _waves(x: Tensor, lengths: tuple[float, ...]) -> Tensor:
@@ -89,6 +90,21 @@ def _attend(query: Tensor, key: Tensor, value: Tensor, memory: Memory):
     weights = (torch.cat([before, now], -1) / PER_HEAD**0.5).softmax(-1)
     seats = keys.shape[1]
     return weights[..., :seats] @ values + weights[..., seats:] @ value
+
+
+def _seated(taken: Tensor) -> tuple[Tensor, Tensor]:
+    """The seats of each game that are taken, in order, then empty ones.
+
+    As many for each game as the fullest has; and whether each is taken.
+    """
+    most = int(taken.sum(1).max())
+    rows = taken.int().argsort(dim=1, descending=True, stable=True)[:, :most]
+    return rows, taken.gather(1, rows)
+
+
+def _pick(x: Tensor, rows: Tensor) -> Tensor:
+    """These rows [B, N] of `x` [B, seats, width]."""
+    return x.gather(1, rows[..., None].expand(-1, -1, x.shape[-1]))
 
 
 class _RMSNorm(nn.Module):
@@ -159,7 +175,7 @@ class PlayerNetwork(nn.Module):
         self.norm = _RMSNorm(width)
         self.path = nn.Linear(width, 2 * KNOTS)
         self.keys = nn.Linear(width, KNOTS)
-        self.press = nn.Linear(width, NOTED * BINS)
+        self.press = nn.Linear(width, shape.noted * BINS)
         nn.init.zeros_(self.path.weight)
         nn.init.zeros_(self.path.bias)
 
@@ -231,7 +247,8 @@ class PlayerNetwork(nn.Module):
         """Path, presses and keys, from the seat of the player itself."""
         x = self.norm(x)
         path = self.path(x).unflatten(-1, (KNOTS, 2))
-        return path, self.press(x).unflatten(-1, (NOTED, BINS)), self.keys(x)
+        press = self.press(x).unflatten(-1, (self.shape.noted, BINS))
+        return path, press, self.keys(x)
 
     def forward(self, times: Tensor, table: Tensor, own: Tensor):
         """Whole games at once, every picture seeing only earlier ones.
@@ -239,21 +256,30 @@ class PlayerNetwork(nn.Module):
         `times` [B, T] in ms count from the first picture of each game.
         """
         x, taken, places = self.embed(table, own)
-        batch, pictures = times.shape
-        when = times[..., None].expand(-1, -1, SEATS).flatten(1)
-        places = places.flatten(1, 2)
+        seats = x.shape[2]
+        when = times[..., None].expand(-1, -1, seats).flatten(1)
+        number = torch.arange(when.shape[1], device=x.device) // seats
+        # Most seats are empty. Leave out as many as every game can spare.
+        rows, there = _seated(taken.flatten(1))
+        x, places = (_pick(part.flatten(1, 2), rows) for part in (x, places))
+        when, number = when.gather(1, rows), number[rows]
         turns = turns_at(when, places[..., 0], places[..., 1])
-        number = torch.arange(pictures, device=x.device)
-        number = number.repeat_interleave(SEATS)
-        mask = (number <= number[:, None]) & taken.flatten(1)[:, None]
+        mask = (number[:, None] <= number[:, :, None]) & there[:, None]
         mask = mask & (
             when[:, :, None] - when[:, None] <= self.shape.longest_ms
         )
-        mask = mask | torch.eye(len(number), dtype=torch.bool, device=x.device)
-        x = x.flatten(1, 2)
+        mask = mask | torch.eye(
+            rows.shape[1], dtype=torch.bool, device=x.device
+        )
         for block in self.blocks:
             x, _, _ = block(x, turns, mask[:, None])
-        return self.answer(x.view(batch, pictures, SEATS, -1)[:, :, 0])
+        # The player is the first of every picture, and always there.
+        own_rows = torch.arange(times.shape[1], device=x.device) * seats
+        first = torch.searchsorted(
+            rows.masked_fill(~there, when.shape[1] * seats),
+            own_rows.expand(len(rows), -1).contiguous(),
+        )
+        return self.answer(_pick(x, first))
 
 
 class Step(nn.Module):
@@ -297,15 +323,31 @@ _ONCE_EMPTY = notes.LEFT - notes.APPROACH + 2 * len(WAVES_APPROACH)
 
 
 def _widened(weights: dict[str, Tensor]) -> dict[str, Tensor]:
-    """A player from before notes had a light and a time left ignores them."""
+    """A player ignores what notes did not tell yet when it was trained."""
     for name, inputs in (("note", NOTE_INPUTS), ("own", OWN_INPUTS)):
         weight = weights[f"{name}.0.weight"]
         missing = inputs - weight.shape[1]
-        if missing and name == "note":
+        if missing > notes.FACTS - notes.DOTS.start and name == "note":
             empty = slice(_ONCE_EMPTY, _ONCE_EMPTY + 2 * len(WAVES_LEFT_MS))
             weight[:, empty] = 0
         weights[f"{name}.0.weight"] = F.pad(weight, (0, missing))
     return weights
+
+
+def telling(network: PlayerNetwork, noted: int) -> PlayerNetwork:
+    """The same player, but it tells more presses.
+
+    Those that it never told begin like the last one that it did.
+    """
+    before = network.shape.noted
+    taught = PlayerNetwork(replace(network.shape, noted=noted))
+    weights = dict(network.state_dict())
+    for name in ("press.weight", "press.bias"):
+        rows = weights[name].unflatten(0, (before, BINS))
+        chosen = [min(row, before - 1) for row in range(noted)]
+        weights[name] = rows[chosen].flatten(0, 1)
+    taught.load_state_dict(weights)
+    return taught
 
 
 def load_player(path, device) -> PlayerNetwork:
