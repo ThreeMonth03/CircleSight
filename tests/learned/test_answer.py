@@ -81,6 +81,19 @@ def test_the_cursor_follows_the_way_within_the_limits_of_a_hand():
     assert np.diff(speed).max() <= MotionLimits.acceleration_px_ms2 + 1e-6
 
 
+@pytest.mark.parametrize("across_px", [150, 230])
+def test_a_smooth_jump_across_the_playfield_in_64_ms_stops_there(across_px):
+    """As in EXILE [ERROR] with HR and DT. Tight limits shoot far past."""
+    share = np.arange(1, KNOTS + 1) / KNOTS
+    path = np.zeros((KNOTS, 2))
+    path[:, 0] = share**3 * (10 - 15 * share + 6 * share**2)
+    path *= across_px / PATH_UNIT_PX
+    still = answer()
+    x = [command.x for command in told(Answer(path, still.press, still.keys))]
+    assert x[-1] - x[0] == pytest.approx(across_px, abs=5)
+    assert max(x) - x[0] < across_px + 5
+
+
 def test_a_key_stays_down_until_the_next_press_whatever_is_asked_for():
     """A turn of a slider looks a little like its end."""
     commands = told(answer([30], held=False))
