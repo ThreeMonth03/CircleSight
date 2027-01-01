@@ -267,6 +267,15 @@ def test_with_hidden_the_faded_notes_of_a_stack_are_told_apart():
     assert all(note.hidden for note in found)
 
 
+@pytest.mark.parametrize(("apart", "notes"), [(0.4, 2), (0.8, 4)])
+def test_with_hidden_heads_of_one_stack_tell_of_the_same_notes(apart, notes):
+    heads = [
+        head(140 + apart * RADIUS * n, 110, 0.5 + 0.25 * n, hidden=True)
+        for n in range(2)
+    ]
+    assert len(reread(heads, ring_image(), FadedStack())) == notes
+
+
 def seen_notes(eye, image, spots, hidden):
     for x in spots:
         eye.look([head(x, 60, 0.6, hidden=hidden)], image)

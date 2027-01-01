@@ -39,6 +39,9 @@ SAME_RING, SAME_FADED = 0.05, 0.1
 # Readings from two places are of one ring when both the places and the values
 # are close.
 SAME_PLACE_PX, SAME_APPROACH = 4.0, 0.03
+# With HD every place of a stack tells of all its notes, up to this many note
+# radii away, and what two places tell of one note differs more.
+SAME_STACK, SAME_FADING = 0.55, 0.04
 # Approaches at which notes with HD can be seen well enough to be labelled.
 FADED_SEEN = 0.4, 0.87
 RING_DOUBTS, FADED_DOUBTS = (0.006, 0.036), (0.02, 0.05)  # Sure, unsure.
@@ -162,7 +165,10 @@ def listed_in_both(odds: np.ndarray, same: float) -> list[tuple[float, float]]:
 
 
 def _together(a: Detection, b: Detection) -> bool:
-    return math.hypot(a.x - b.x, a.y - b.y) < SAME_PLACE_PX
+    most = SAME_PLACE_PX
+    if a.hidden and b.hidden:
+        most = max(most, SAME_STACK * a.radius)
+    return math.hypot(a.x - b.x, a.y - b.y) < most
 
 
 def _edge(odds: np.ndarray) -> float | None:
@@ -334,7 +340,8 @@ def _once_each(told: list[list[_Line]]) -> list[_Line]:
             (abs(line.approach - known.approach), new, old)
             for new, line in enumerate(lines)
             for old, known in enumerate(found)
-            if abs(line.approach - known.approach) < SAME_APPROACH
+            if abs(line.approach - known.approach)
+            < (SAME_FADING if line.head.hidden else SAME_APPROACH)
             and _together(line.head, known.head)
         )
         left, taken = dict(enumerate(lines)), set[int]()
@@ -362,8 +369,8 @@ def _note(line: _Line, asked: list[Detection]) -> Detection:
     sure, unsure = FADED_DOUBTS if head.hidden else RING_DOUBTS
     return replace(
         alike,
-        x=head.x,
-        y=head.y,
+        x=alike.x if head.hidden else head.x,
+        y=alike.y if head.hidden else head.y,
         approach=line.approach,
         doubt=sure + (unsure - sure) * (1 - line.chance),
     )

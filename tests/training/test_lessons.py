@@ -5,6 +5,7 @@ import pytest
 
 from osu_vision.datasets.beatmap import CIRCLE, Chart, HitObject
 from osu_vision.datasets.mods import split_mods, with_mods
+from osu_vision.training import lessons
 from osu_vision.training.lessons import (
     HARSHEST,
     HIGHEST_RATE,
@@ -14,7 +15,9 @@ from osu_vision.training.lessons import (
     TOP_SPEED,
     draw_mods,
     hurried,
+    notes_on_stacks,
     rush,
+    stacked_chart,
     with_own_values,
 )
 
@@ -85,6 +88,33 @@ def test_hurried_charts_stay_within_what_can_be_played(mods):
 def test_a_chart_at_the_limit_is_not_hurried():
     chart = a_chart(gap_ms=40)
     assert hurried(chart, np.random.default_rng(0)) is chart
+
+
+def stack(apart_ms, step_px=0.0):
+    notes = [
+        HitObject(CIRCLE, 100 + n * step_px, 100, n * apart_ms, n * apart_ms)
+        for n in range(8)
+    ]
+    return Chart("", 4, 9.4, 8, notes)
+
+
+def test_only_notes_that_follow_quickly_on_one_spot_are_on_stacks():
+    assert notes_on_stacks(stack(40)) == 7
+    assert notes_on_stacks(stack(90)) == 0
+    assert notes_on_stacks(stack(40, step_px=60)) == 0
+
+
+def test_stacks_are_practised_with_hidden_and_as_quick_as_they_break(
+    monkeypatch,
+):
+    """A quarter of a beat at 170 BPM is only quick enough with DT."""
+    charts = {"slow": stack(90 / 1.02), "spread": stack(40, step_px=60)}
+    drawn = iter([charts["spread"]] + 80 * [charts["slow"]])
+    monkeypatch.setattr(lessons, "draw", lambda *_: [next(drawn)])
+    chart, mods = stacked_chart("", np.random.default_rng(1))
+    assert "HD" in mods
+    assert "DT" in mods
+    assert notes_on_stacks(with_mods(chart, mods)) >= 6
 
 
 def test_a_rush_reaches_the_speed_that_nobody_has_mapped():

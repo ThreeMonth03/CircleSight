@@ -10,12 +10,13 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
 
 from osu_vision.control.command import Command, Schedule
-from osu_vision.datasets.beatmap import Chart, approach_rate_for
+from osu_vision.datasets.beatmap import SPINNER, Chart, approach_rate_for
 from osu_vision.datasets.clips import FAMILY_SHARES
 from osu_vision.datasets.library import draw
 from osu_vision.datasets.mods import at_speed, split_mods, with_mods
@@ -71,6 +72,17 @@ DOUBLED_SHARE = 0.15
 # Of the games: sliders that run at the same time, which only 40 of 2500 maps
 # have.
 OVERLAP_SHARE = 0.06
+# Of the games that are not slow: excerpts of real maps with HD where notes
+# follow on one spot as fast as streams do. Two in three combos of 9 to 15
+# stars broke there, and by chance only 4 games in 100 have such notes.
+STACKED_SHARE = 0.25
+STACK_GAPS_MS, STACK_STAY_MS, STACK_SPOT = (
+    (25.0, 65.0),
+    560.0,
+    0.6,
+)  # In radii.
+FEWEST_STACKED, STACK_TRIES = 6, 80
+STACK_MODS = "HD", "HDHR", "HDDT", "HDHRDT"
 DOTTED_SHARE = 0.25  # Charts whose sliders all get dots.
 # Each kind of mod is drawn by itself, so that every combination comes up.
 HIDDEN_CHANCE, FLASHLIGHT_CHANCE = 0.5, 0.12
@@ -222,6 +234,34 @@ def _real_chart(part: str, slow: bool, rng: np.random.Generator) -> Chart:
     return _excerpt(chart, rng.uniform(*SECONDS), rng)
 
 
+def notes_on_stacks(chart: Chart) -> int:
+    """How many follow another on its spot as fast as in a stream."""
+    first, last = STACK_GAPS_MS
+    return sum(
+        first < after.start_ms - before.start_ms < last
+        and SPINNER not in (before.kind, after.kind)
+        and math.hypot(after.x - before.x, after.y - before.y)
+        < STACK_SPOT * chart.radius
+        for before, after in pairwise(chart.objects)
+    )
+
+
+def stacked_chart(part: str, rng: np.random.Generator) -> tuple[Chart, str]:
+    """An excerpt with quick stacks, and mods that hide them."""
+    for _ in range(STACK_TRIES):
+        whole, mods = draw(part, 1, rng)[0], str(rng.choice(STACK_MODS))
+        played = with_mods(whole, mods)
+        if (
+            played.preempt_ms < STACK_STAY_MS
+            and notes_on_stacks(played) >= FEWEST_STACKED
+        ):
+            for _ in range(4):
+                chart = _excerpt(whole, rng.uniform(*SECONDS), rng)
+                if notes_on_stacks(with_mods(chart, mods)) >= FEWEST_STACKED:
+                    return chart, mods
+    return _real_chart(part, False, rng), "HD"
+
+
 def _usual_chart(part: str, slow: bool, rng: np.random.Generator) -> Chart:
     """A real chart, one with sliders that overlap, or any other."""
     if rng.random() < OVERLAP_SHARE:
@@ -300,14 +340,26 @@ def hurried(chart: Chart, rng: np.random.Generator) -> Chart:
     return at_speed(chart, float(rng.uniform(1, most))) if most > 1 else chart
 
 
+def _quick_chart(
+    part: str, rng: np.random.Generator
+) -> tuple[Chart, str, bool]:
+    """A chart that is not slow, its mods, and whether it needs its own AR."""
+    if rng.random() < RUSH_SHARE:
+        return rush(rng), "HD" if rng.random() < HIDDEN_CHANCE else "", False
+    if rng.random() < STACKED_SHARE:
+        return *stacked_chart(part, rng), True
+    return _usual_chart(part, False, rng), draw_mods(rng), False
+
+
 def sample_game(part: str, rng: np.random.Generator) -> Game:
     """Any map, mods and look that the player may meet."""
     slow = rng.random() < SLOW_SHARE
     calm = slow and rng.random() < 0.5
-    if not slow and rng.random() < RUSH_SHARE:
-        chart, mods = rush(rng), "HD" if rng.random() < HIDDEN_CHANCE else ""
-    else:
+    if slow:
         chart, mods = _usual_chart(part, slow, rng), draw_mods(rng, calm)
+        keeps_values = False
+    else:
+        chart, mods, keeps_values = _quick_chart(part, rng)
     if rng.random() < SPINNER_SHARE:
         chart = with_spinner(chart, rng)
     if rng.random() < DOTTED_SHARE:
@@ -315,7 +367,7 @@ def sample_game(part: str, rng: np.random.Generator) -> Game:
     chart = with_mods(chart, mods)
     if not calm and rng.random() < HURRIED_SHARE:
         chart = hurried(chart, rng)
-    if rng.random() < OWN_VALUES_SHARE:
+    if not keeps_values and rng.random() < OWN_VALUES_SHARE:
         chart = with_own_values(chart, rng)
     if not calm and rng.random() < DOUBLED_SHARE:
         chart = with_doubles(chart, rng)

@@ -79,6 +79,9 @@ from osu_vision.workers import worker_pool
 # Notes of a stack lie a tenth of a radius apart. A ring counts as centred
 # here up to the first distance, and as another note's from the second on.
 HERE, ELSEWHERE = (0.15, 1.5), (0.28, 3.0)  # In radii, but at least pixels.
+# With HD the detector finds one note of a stack, or a few. So one place must
+# tell of all of them, and that is up to five.
+WITH_HD = (0.4, 1.5), (0.55, 3.0)
 FAINT = 0.92  # An approach from which on a ring is too faint to demand.
 LINE_WIDTH, FADED_WIDTH = 0.9, 2.0  # Of the target, in bins.
 # Lines closer than this many widths touch, and take turns in two answers.
@@ -185,11 +188,12 @@ def answer(
         RINGS: [],
         FADES: [],
     }
+    limits = HERE, ELSEWHERE
     for note in notes:
         away = np.hypot(note.x - place[0], note.y - place[1])
         near, elsewhere = (
             max(share * note.radius, pixels)
-            for share, pixels in (HERE, ELSEWHERE)
+            for share, pixels in (WITH_HD if note.hidden else limits)
         )
         if away > elsewhere:
             continue
