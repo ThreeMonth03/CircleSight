@@ -113,6 +113,19 @@ def test_a_burst_of_misread_notes_does_not_move_what_a_song_has_told():
     assert pace.ms == pytest.approx(before, rel=0.02)
 
 
+def test_crowded_notes_that_fade_wrongly_do_not_undo_the_first_ring():
+    """In a real EXILE with EZHDHT, 1600 ms were known for two minutes.
+
+    Then eight crowded notes in a row read too long. The ring was forgotten,
+    and both players pressed 60 ms late until the end.
+    """
+    pace = Pace()
+    then = watch(pace, 1600.0, 1)
+    then = watch(pace, 1500.0, 20, then, hidden=True)
+    watch(pace, 1900.0, 9, then, hidden=True)
+    assert pace.ms == pytest.approx(1600.0, rel=0.03)
+
+
 def test_a_wrong_first_ring_is_dropped_once_notes_have_faded():
     """In EXILE the pictures before the first note held slow rings."""
     pace = Pace()

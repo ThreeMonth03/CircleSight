@@ -192,10 +192,23 @@ class Pace:
         self._rings_in_a_row = 0
         self._fades.append(stay)
         if _all_differ(self._fades, FADES_SURPRISED, OTHER_FADES):
-            self._begin_map(
-                rings=[self._odd_ring] if self._odd_ring else [],
-                fades=list(self._fades)[-FADES_SURPRISED:],
-            )
+            latest = list(self._fades)[-FADES_SURPRISED:]
+            self._begin_map(rings=self._rings_like(latest), fades=latest)
+
+    def _rings_like(self, fades: Sequence[float]) -> list[_Ring]:
+        """The rings that may be of the same map as these fading notes.
+
+        Crowded notes can all fade wrongly for a while. That is no reason to
+        forget a ring that still agrees with them.
+        """
+        odd = [self._odd_ring] if self._odd_ring else []
+        faded = float(np.median(fades))
+        near = [
+            ring
+            for ring in self._rings
+            if 1 / LIKELY < ring.stay_ms / faded < LIKELY
+        ]
+        return near or odd
 
     def _begin_map(
         self, rings: Sequence[_Ring] = (), fades: Sequence[float] = ()
