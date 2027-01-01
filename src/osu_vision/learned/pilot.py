@@ -17,8 +17,10 @@ from osu_vision.learned.answer import (
     beside_the_middle,
     carry_out,
     go_round,
+    keep_still,
     press_ms,
 )
+from osu_vision.learned.curtain import Curtain
 from osu_vision.learned.journal import Pressed
 from osu_vision.learned.mind import Thinker
 from osu_vision.learned.situation import Situation
@@ -53,6 +55,7 @@ class LearnedPilot:
         self._mind = player.begin()
         self._lead = lead
         self._situation = Situation(flashlight)
+        self._curtain = Curtain()
         self._heads: list[Detection] = []
         self._hits: list[_Hit] = []
         self._saw_spinner = False
@@ -75,6 +78,10 @@ class LearnedPilot:
         for press in fresh:
             self._watch(press)
         reading = look()
+        if not self._curtain.look(now_ms, reading.heads):
+            plan = Schedule(begin, keep_still(journal))
+            journal.promise(plan)
+            return plan
         self._take_in(now_ms, reading.heads)
         captured_ms = now_ms - (self._lead.ms - TAUGHT_DELAY_MS)
         table, own = self._situation.read(captured_ms, begin, reading)
