@@ -9,12 +9,14 @@ from osu_vision.training import lessons
 from osu_vision.training.lessons import (
     HARSHEST,
     HIGHEST_RATE,
+    LINGERING_MS,
     MOST_AT_ONCE,
     SHORTEST_GAP_MS,
     SLOWEST_PREEMPT_MS,
     TOP_SPEED,
     draw_mods,
     hurried,
+    lingering,
     notes_on_stacks,
     rush,
     stacked_chart,
@@ -66,7 +68,17 @@ def test_own_values_do_not_fill_the_screen_with_a_stream():
     rng = np.random.default_rng(0)
     for _ in range(200):
         chart = with_own_values(a_chart(gap_ms=60), rng)
-        assert chart.preempt_ms <= 60 * MOST_AT_ONCE + 1
+        assert chart.preempt_ms <= 60 * MOST_AT_ONCE[1] + 1
+
+
+def test_lingering_notes_stay_as_long_as_the_exam_asks():
+    """18 at once were the most, and 60 ms apart that is a stay of 1080 ms."""
+    rng = np.random.default_rng(0)
+    roomy = [lingering(a_chart(100), rng).preempt_ms for _ in range(100)]
+    assert min(roomy) >= LINGERING_MS - 1
+    assert max(roomy) > 0.95 * SLOWEST_PREEMPT_MS
+    crowded = [lingering(a_chart(30), rng).preempt_ms for _ in range(100)]
+    assert crowded == pytest.approx([30 * MOST_AT_ONCE[1]] * 100)
 
 
 def test_a_chart_of_few_notes_gets_its_own_values_too():

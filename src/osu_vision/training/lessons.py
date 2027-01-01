@@ -75,7 +75,7 @@ OVERLAP_SHARE = 0.06
 # Of the games that are not slow: excerpts of real maps with HD where notes
 # follow on one spot as fast as streams do. Two in three combos of 9 to 15
 # stars broke there, and by chance only 4 games in 100 have such notes.
-STACKED_SHARE = 0.25
+STACKED_SHARE = 0.15
 STACK_GAPS_MS, STACK_STAY_MS, STACK_SPOT = (
     (25.0, 65.0),
     560.0,
@@ -85,16 +85,19 @@ FEWEST_STACKED, STACK_TRIES = 6, 80
 STACK_MODS = "HD", "HDHR", "HDDT", "HDHRDT"
 DOTTED_SHARE = 0.25  # Charts whose sliders all get dots.
 # Each kind of mod is drawn by itself, so that every combination comes up.
-HIDDEN_CHANCE, FLASHLIGHT_CHANCE = 0.5, 0.12
+# Stacks and lingering notes always have HD, which makes it half of all games.
+HIDDEN_CHANCE, FLASHLIGHT_CHANCE = 0.42, 0.12
 SIZES = {"": 0.45, "HR": 0.35, "EZ": 0.2}
 SPEEDS = {"": 0.45, "DT": 0.35, "HT": 0.2}
 CALM_SPEEDS = {"": 0.7, "HT": 0.3}
 # Some charts get values that no mod would give them, up to those of OD 10
 # and AR 10 with DT, and down to AR 0 with HT, which shows notes for 2400 ms.
-# EZ shows up to 16 notes at once on the busiest maps.
 OWN_VALUES_SHARE = 0.4
 HIGHEST_RATE, HARSHEST = 11.0, 11.1
-MOST_AT_ONCE, SLOWEST_PREEMPT_MS = 18, 2400.0
+# The most notes at once, drawn for each chart. At the slowest the exam has 14
+# to 29 in most places and 40 in some, and with 18 at most none of its maps
+# could be practised as it asks them.
+MOST_AT_ONCE, SLOWEST_PREEMPT_MS = (18, 40), 2400.0
 # Only one chart in a hundred has 12 stars or more with its own values. Some
 # are hurried, up to the speed that DT can be set to and to streams as fast as
 # the fastest that people play.
@@ -118,6 +121,10 @@ SLOW_FAMILIES = {
     "stack": 0.05,
 }
 SLOW_PREEMPT_MS = 690.0
+# Of the slow games: real maps with HD whose notes stay for longer than this,
+# as at AR 3 and far below. By chance hardly any of them is crowded.
+LINGERING_SHARE, LINGERING_MS = 0.25, 1400.0
+LINGERING_MODS = "HD", "HDHR", "HDHT", "HDEZ"
 CALM = Level((65, 140), (50, 200), (12, 30), (60, 200))
 
 Arrays = dict[str, np.ndarray]
@@ -316,11 +323,22 @@ def draw_mods(rng: np.random.Generator, calm: bool = False) -> str:
     return hidden + size + speed + dark
 
 
+def longest_stay_ms(chart: Chart, most: int) -> float:
+    """So long that no more than this many notes are there at once."""
+    times = np.array([obj.start_ms for obj in chart.objects])
+    return float(min([SLOWEST_PREEMPT_MS, *(times[most:] - times[:-most])]))
+
+
+def perhaps_own_values(chart: Chart, rng: np.random.Generator) -> Chart:
+    if rng.random() < OWN_VALUES_SHARE:
+        return with_own_values(chart, rng)
+    return chart
+
+
 def with_own_values(chart: Chart, rng: np.random.Generator) -> Chart:
     """AR, CS and OD as somebody might set them, each by itself."""
-    times = np.array([obj.start_ms for obj in chart.objects])
-    crowds = times[MOST_AT_ONCE:] - times[:-MOST_AT_ONCE]
-    longest = min([SLOWEST_PREEMPT_MS, *crowds])
+    most = int(rng.integers(*MOST_AT_ONCE, endpoint=True))
+    longest = longest_stay_ms(chart, most)
     slowest = min(approach_rate_for(longest), HIGHEST_RATE)
     largest = 10.0 if rng.random() < 0.15 else 7.0
     window = 80 - 6 * rng.uniform(4, HARSHEST)  # In real milliseconds.
@@ -340,26 +358,49 @@ def hurried(chart: Chart, rng: np.random.Generator) -> Chart:
     return at_speed(chart, float(rng.uniform(1, most))) if most > 1 else chart
 
 
-def _quick_chart(
-    part: str, rng: np.random.Generator
-) -> tuple[Chart, str, bool]:
-    """A chart that is not slow, its mods, and whether it needs its own AR."""
+def lingering(chart: Chart, rng: np.random.Generator) -> Chart:
+    """The same notes, each in sight for as long as the screen has room."""
+    longest = longest_stay_ms(chart, MOST_AT_ONCE[1])
+    stay_ms = float(rng.uniform(min(LINGERING_MS, longest), longest))
+    return replace(chart, approach_rate=approach_rate_for(stay_ms))
+
+
+def _keep(chart: Chart, _: np.random.Generator) -> Chart:
+    return chart
+
+
+@dataclass(frozen=True)
+class _Drawn:
+    chart: Chart
+    mods: str
+    # What to do about its AR, CS and OD once the mods are applied.
+    values: Callable[[Chart, np.random.Generator], Chart]
+
+
+def _quick_chart(part: str, rng: np.random.Generator) -> _Drawn:
     if rng.random() < RUSH_SHARE:
-        return rush(rng), "HD" if rng.random() < HIDDEN_CHANCE else "", False
+        mods = "HD" if rng.random() < HIDDEN_CHANCE else ""
+        return _Drawn(rush(rng), mods, perhaps_own_values)
     if rng.random() < STACKED_SHARE:
-        return *stacked_chart(part, rng), True
-    return _usual_chart(part, False, rng), draw_mods(rng), False
+        return _Drawn(*stacked_chart(part, rng), _keep)
+    chart = _usual_chart(part, False, rng)
+    return _Drawn(chart, draw_mods(rng), perhaps_own_values)
+
+
+def _slow_chart(part: str, calm: bool, rng: np.random.Generator) -> _Drawn:
+    if rng.random() < LINGERING_SHARE:
+        mods = str(rng.choice(LINGERING_MODS))
+        return _Drawn(_real_chart(part, False, rng), mods, lingering)
+    chart = _usual_chart(part, True, rng)
+    return _Drawn(chart, draw_mods(rng, calm), perhaps_own_values)
 
 
 def sample_game(part: str, rng: np.random.Generator) -> Game:
     """Any map, mods and look that the player may meet."""
     slow = rng.random() < SLOW_SHARE
     calm = slow and rng.random() < 0.5
-    if slow:
-        chart, mods = _usual_chart(part, slow, rng), draw_mods(rng, calm)
-        keeps_values = False
-    else:
-        chart, mods, keeps_values = _quick_chart(part, rng)
+    drawn = _slow_chart(part, calm, rng) if slow else _quick_chart(part, rng)
+    chart, mods = drawn.chart, drawn.mods
     if rng.random() < SPINNER_SHARE:
         chart = with_spinner(chart, rng)
     if rng.random() < DOTTED_SHARE:
@@ -367,8 +408,7 @@ def sample_game(part: str, rng: np.random.Generator) -> Game:
     chart = with_mods(chart, mods)
     if not calm and rng.random() < HURRIED_SHARE:
         chart = hurried(chart, rng)
-    if not keeps_values and rng.random() < OWN_VALUES_SHARE:
-        chart = with_own_values(chart, rng)
+    chart = drawn.values(chart, rng)
     if not calm and rng.random() < DOUBLED_SHARE:
         chart = with_doubles(chart, rng)
     chart = perhaps_unshifted(chart, rng)
