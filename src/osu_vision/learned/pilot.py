@@ -79,13 +79,13 @@ class LearnedPilot:
         captured_ms = now_ms - (self._lead.ms - TAUGHT_DELAY_MS)
         table, own = self._situation.read(captured_ms, begin, reading)
         answer = self._mind(captured_ms, table, own)
-        if (
-            self._spins(now_ms, reading)
-            and press_ms(answer.press[0], 0) is None
-        ):
+        idle = press_ms(answer.press[0], 0) is None
+        if self._spins(now_ms, reading) and idle:
             commands = go_round(begin, journal)
         else:
-            if not reading.heads and not reading.balls:
+            # A note can be due that nobody sees any more: with Hidden it
+            # fades, and the cursor covers it. The table still holds it.
+            if idle and not table[:, 0].any():
                 answer = beside_the_middle(answer, journal.position)
             commands = carry_out(answer, captured_ms, begin, journal)
         plan = Schedule(begin, commands)
