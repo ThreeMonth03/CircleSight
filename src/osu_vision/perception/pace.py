@@ -15,6 +15,7 @@ from typing import NamedTuple
 import numpy as np
 
 from osu_vision.perception.ball_circles import BallCircles
+from osu_vision.perception.fading import Fading
 from osu_vision.perception.reading import Detection
 
 SAME_PX, ALONE_PX = 3.0, 8.0
@@ -46,6 +47,11 @@ LATEST, FADING = 8, 0.25
 LIKELY = 1.25  # A ring that is further from the fading notes is wrong.
 # A short stay leaves few looks at a ring. At this one, both count the same.
 EVEN_MS = 300.0
+# Lone notes measured by their brightness replace all others that fade, once
+# there are so many and their middle half is this close together. They are
+# better than a ring, except for long stays.
+FEWEST_LIT, AGREED = 4, 0.2
+EVEN_LIT_MS = 900.0
 
 
 @dataclass
@@ -102,6 +108,8 @@ class Pace:
         self._rings: deque[_Ring] = deque(maxlen=RINGS)
         self._fades: deque[float] = deque(maxlen=FADES)
         self._faded: deque[bool] = deque(maxlen=LATEST)
+        self._lit: deque[float] = deque(maxlen=FADES)
+        self._fading = Fading()
         self._circles = BallCircles()
         self._rings_in_a_row = 0
         self._odd_ring: _Ring | None = None  # Perhaps of the next map.
@@ -112,7 +120,8 @@ class Pace:
         """From the first sight of a note until it is due, once known."""
         if not self._fades or np.mean(self._faded) < FADING:
             return _middle(self._rings) if self._rings else None
-        faded = float(np.median(self._fades))
+        lit = _agree(self._lit)
+        faded = float(np.median(self._lit if lit else self._fades))
         near = [
             ring
             for ring in self._rings
@@ -120,7 +129,7 @@ class Pace:
         ]
         if not near:
             return faded
-        trust = 1 / (1 + (EVEN_MS / faded) ** 3)
+        trust = 1 / (1 + ((EVEN_LIT_MS if lit else EVEN_MS) / faded) ** 3)
         return faded + trust * (_middle(near) - faded)
 
     def add(
@@ -130,6 +139,8 @@ class Pace:
         balls: Sequence[Detection] = (),
     ) -> None:
         self._circles.add(now_ms, balls)
+        for stay in self._fading.add(now_ms, heads):
+            self._learn_light(stay)
         for head in heads:
             if self._is_clear(head) and self._alone(head, heads):
                 self._look(now_ms, head)
@@ -195,6 +206,13 @@ class Pace:
             latest = list(self._fades)[-FADES_SURPRISED:]
             self._begin_map(rings=self._rings_like(latest), fades=latest)
 
+    def _learn_light(self, stay: float) -> None:
+        self._lit.append(stay)
+        if _all_differ(self._lit, SURPRISED, OTHER_MAP):
+            latest = list(self._lit)[-SURPRISED:]
+            self._begin_map(rings=self._rings_like(latest), fades=latest)
+            self._lit.extend(latest)
+
     def _rings_like(self, fades: Sequence[float]) -> list[_Ring]:
         """The rings that may be of the same map as these fading notes.
 
@@ -215,9 +233,17 @@ class Pace:
     ) -> None:
         self._rings = deque(rings, maxlen=RINGS)
         self._fades = deque(fades, maxlen=FADES)
+        self._lit.clear()
         self._odd_ring = None
         if not fades:
             self._faded_ms = np.inf
+
+
+def _agree(stays: Sequence[float]) -> bool:
+    if len(stays) < FEWEST_LIT:
+        return False
+    low, middle, high = np.percentile(stays, [25, 50, 75])
+    return bool(high - low < AGREED * middle)
 
 
 def _all_differ(stays: Sequence[float], latest: int, share: float) -> bool:
