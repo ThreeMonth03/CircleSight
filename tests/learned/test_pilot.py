@@ -50,7 +50,7 @@ def play(lead, delay_ms, notes, every_ms=400):
     """
     pilot, presses = LearnedPilot(Reader(), lead), []
     # It begins with nothing to see, so that the cursor goes to its spot.
-    for now in np.arange(-320.0, every_ms * notes, FRAME_MS):
+    for now in np.arange(-1120.0, every_ms * notes, FRAME_MS):
         moment = now - delay_ms
         # Shown from 250 ms before.
         due = every_ms * ((moment + 250) // every_ms)
@@ -94,7 +94,7 @@ def test_it_finds_the_delay_from_when_notes_vanish(every_ms):
 def test_it_does_not_wait_where_it_would_hide_a_spinner():
     pilot = LearnedPilot(Reader(), Lead(17))
     nothing = Reading([], [], False)
-    for now in np.arange(0.0, 500, FRAME_MS):
+    for now in np.arange(0.0, 1500, FRAME_MS):
         plan = pilot.plan(now, lambda: nothing, WAIT_MS)
     last = plan.commands[-1]
     assert abs(complex(last.x, last.y) - CENTRE) > 15
@@ -108,6 +108,18 @@ def test_a_note_in_the_middle_is_not_avoided():
         plan = pilot.plan(now, lambda: note, WAIT_MS)
     last = plan.commands[-1]
     assert abs(complex(last.x, last.y) - CENTRE) < 1
+
+
+def test_it_keeps_still_on_the_loading_screen():
+    """The logo there looks like a note, and the game waits for calm."""
+    pilot = LearnedPilot(Reader(), Lead(17))
+    for now in np.arange(0.0, 3000, FRAME_MS):
+        logo = Detection(144, 62, 1.0, 0.5 - now % 500 / 1000)
+        reading = Reading([logo], [], False)
+        plan = pilot.plan(now, lambda seen=reading: seen, WAIT_MS)
+        assert {(c.x, c.y, c.press) for c in plan.commands} == {
+            (CENTRE.real, CENTRE.imag, 0)
+        }
 
 
 def test_a_note_in_the_middle_is_not_left_when_it_fades():
