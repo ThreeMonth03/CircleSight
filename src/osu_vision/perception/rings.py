@@ -369,8 +369,8 @@ def _note(line: _Line, asked: list[Detection]) -> Detection:
     sure, unsure = FADED_DOUBTS if head.hidden else RING_DOUBTS
     return replace(
         alike,
-        x=alike.x if head.hidden else head.x,
-        y=alike.y if head.hidden else head.y,
+        x=head.x,
+        y=head.y,
         approach=line.approach,
         doubt=sure + (unsure - sure) * (1 - line.chance),
     )

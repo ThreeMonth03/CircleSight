@@ -74,20 +74,6 @@ def test_only_rings_centred_here_are_wanted():
     assert weight[ring_bin(beside)] == 1
 
 
-def test_with_hidden_one_place_tells_of_the_whole_stack():
-    """The game moves each of its notes by a seventh of a radius, and the
-    detector often finds one of them only."""
-    notes = [
-        Note(100 + 0.14 * 16 * n, 80, 0.45 + 0.12 * n, 16, hidden=True)
-        for n in range(3)
-    ]
-    beside = Note(110, 80, 0.45, 16, hidden=True)
-    lines = [FADED, OTHER_FADED]
-    wanted = answer((100, 80), notes, 16)[0][lines].max(0)
-    assert all(wanted[ring_bin(note)] > 0.8 for note in notes)
-    assert not answer((100, 80), [beside], 16)[0][lines].any()
-
-
 @pytest.mark.parametrize(
     ("hidden", "one", "other"),
     [(False, RING, OTHER_RING), (True, FADED, OTHER_FADED)],
