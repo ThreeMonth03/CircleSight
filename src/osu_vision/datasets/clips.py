@@ -38,7 +38,13 @@ from osu_vision.datasets.scene import (
     label_moment,
 )
 from osu_vision.datasets.stacking import perhaps_unshifted, stacked
-from osu_vision.datasets.style import Skin, Style, fit_chart, sample_style
+from osu_vision.datasets.style import (
+    OSU_CENTRE,
+    Skin,
+    Style,
+    fit_chart,
+    sample_style,
+)
 from osu_vision.datasets.verdicts import GREAT, MEH, MISS, OK
 from osu_vision.frame import HEIGHT, HISTORY_LAGS_MS, WIDTH
 
@@ -73,6 +79,9 @@ FAMILY_SHARES = {
 }
 # Where the cursor follows a ball it is on it, give or take some pixels.
 HELD_SHARE, HELD_PX, HELD_LAG_MS = 0.7, 5.0, 10.0
+# How often a cursor rests this close to the middle while there is a spinner.
+# With HD that is a dot, which the cursor hides when it lies within its glow.
+RESTS_SHARE, RESTS_PX, GLOW_PX = 0.6, 30.0, 6.0
 # Where notes come up on sliders that still show. That passes so quickly that
 # by chance only one note in seven thousand is seen like this.
 # Most show little else, since among many notes it is learned very slowly.
@@ -121,6 +130,11 @@ class WanderingCursor:
 
     def at(self, lag_ms: float) -> np.ndarray:
         return self.point - self.velocity * lag_ms
+
+    def hides(self, spot: np.ndarray, radius: float) -> bool:
+        """Whether nothing is to be seen of a dot of this size."""
+        apart = float(np.hypot(*(self.at(0.0) - spot)))
+        return self.visible and apart + radius < GLOW_PX * self.size
 
     def draw(self, image, lag_ms: float) -> None:
         if self.visible:
@@ -237,6 +251,21 @@ def _held_ball(
     return None
 
 
+def _rest_beside(
+    cursor: WanderingCursor, spot: np.ndarray, rng: np.random.Generator
+) -> None:
+    angle, away = rng.uniform(0, 2 * np.pi), rng.uniform(0, RESTS_PX)
+    way = np.array([np.cos(angle), np.sin(angle)])
+    cursor.hold(spot + away * way, rng.normal(0, 0.05, 2))
+
+
+def _hides_spinner(cursor: WanderingCursor, style: Style) -> bool:
+    """With HD and no disc, nothing else of it is to be seen."""
+    dot = style.skin.spinner_dot * style.scale
+    bare = style.hidden and not style.skin.disc
+    return bare and cursor.hides(style.to_pixels(OSU_CENTRE), dot)
+
+
 def chart_clip(
     timeline: Timeline, style: Style, rng, now: float | None = None
 ) -> Clip:
@@ -253,6 +282,9 @@ def chart_clip(
     if held and rng.random() < HELD_SHARE:
         ball, velocity = held
         cursor.hold(ball + rng.normal(0, HELD_PX, 2), velocity)
+    spins = any(s.obj.kind == SPINNER for s in timeline.going_on(now))
+    if spins and rng.random() < RESTS_SHARE:
+        _rest_beside(cursor, style.to_pixels(OSU_CENTRE), rng)
     light = 0.0
     if rng.random() < LIGHT_SHARE:
         light = style.scale * rng.uniform(*LIGHT_RADIUS)
@@ -268,6 +300,8 @@ def chart_clip(
         cursor.draw(frame, lag)
         frames.append(interface.finish(frame))
     labels = label_moment(timeline, now, style, play)
+    if spins and _hides_spinner(cursor, style):
+        labels.doubt_spinner()
     if light:
         labels.darken(cursor.at(behind_ms), light)
     return Clip(np.concatenate(frames, 2), labels)
