@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import cv2
 import numpy as np
 import pytest
@@ -291,6 +293,24 @@ def test_with_hidden_the_first_note_keeps_its_ring():
     seen_notes(eye, image, (30, 90, 150, 210), hidden=True)
     [first] = eye.look([head(140, 110, 0.7)], image)
     assert first.approach == pytest.approx(0.7, abs=0.02)
+
+
+def test_a_few_bends_of_sliders_do_not_tell_of_hidden():
+    """In a real KATASTROPHE they did, and a whole stack was thrown away."""
+    eye, image = RingEye(brightest), ring_image((140, 110, 0.2))
+    for x in (30, 90, 150, 210, 250):
+        bend = replace(head(x, 60, 0.6, hidden=True), score=0.5)
+        eye.look([bend], image)
+    ball = Detection(144, 110, 0.9, 0.0)
+    assert eye.look([head(140, 110, 0.2)], image, [ball])
+
+
+def test_hidden_is_not_turned_on_in_the_middle_of_a_song():
+    eye, image = RingEye(brightest), ring_image((140, 110, 0.2))
+    seen_notes(eye, image, range(20, 260, 20), hidden=False)
+    seen_notes(eye, image, (30, 90, 150, 210, 250), hidden=True)
+    ball = Detection(144, 110, 0.9, 0.0)
+    assert eye.look([head(140, 110, 0.2)], image, [ball])
 
 
 def test_one_shape_that_stays_does_not_tell_of_hidden():

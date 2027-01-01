@@ -50,8 +50,10 @@ FEWEST_SIZES, SIZE_LIMIT = 20, 0.1
 # another map has begun.
 ODD_SIZE, ANOTHER_MAP_MS = 0.3, 100.0
 # So many of the latest notes tell whether HD is on, and that takes a few of
-# them: a picture behind the playfield can pass for one or two.
-LATEST, FEWEST_FADED = 8, 4
+# them: a picture behind the playfield can pass for one or two. Nobody turns
+# HD on in the middle of a song, so many count. Bends of sliders can pass for
+# faded notes too, but the detector is less sure of them.
+LATEST, FEWEST_FADED, SURE = 40, 4, 0.65
 
 # Where brightness is measured, in note radii: inside, on the edge, around.
 LIGHT_AT = (0.3, 0.8), (0.88, 1.04), (1.15, 1.4)
@@ -208,7 +210,7 @@ class RingEye:
     def _hd_is_on(self, heads: list[Detection]) -> bool:
         """Whether notes have no rings, by the latest away from any ball."""
         for head in heads:
-            if self._circles.near(head):
+            if head.score < SURE or self._circles.near(head):
                 continue
             others = [
                 note
