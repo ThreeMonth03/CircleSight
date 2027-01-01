@@ -282,6 +282,20 @@ def test_a_spinner_takes_the_place_of_the_notes_there():
         )
 
 
+def test_the_note_beside_a_spinner_often_lies_in_the_middle():
+    """There the cursor covers all that Hidden leaves of the spinner."""
+    rng, before, after = np.random.default_rng(3), [], []
+    for _ in range(60):
+        chart = with_spinner(practice_chart("stream", rng, 8), rng)
+        for one, other in pairwise(chart.objects):
+            if other.kind == SPINNER:
+                before.append(np.hypot(one.x - 256, one.y - 192))
+            elif one.kind == SPINNER:
+                after.append(np.hypot(other.x - 256, other.y - 192))
+    for away in (before, after):
+        assert 0.2 < np.mean(np.array(away) < 45) < 0.6
+
+
 def test_double_taps_come_up_among_the_notes_that_were_there():
     rng, apart = np.random.default_rng(3), []
     for _ in range(40):

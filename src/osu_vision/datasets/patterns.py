@@ -26,6 +26,11 @@ from osu_vision.datasets.beatmap import (
 FIELD = np.array([512.0, 384.0])
 MARGIN = 24.0
 SPINNER_MS = 300.0, 6000.0  # From the shortest to a long one.
+# How often a circle before or after it lies in the middle, where the cursor
+# then covers all there is to see of a spinner with Hidden; how far off in
+# osu! pixels; and how often, and for how long, nothing comes before it.
+IN_THE_MIDDLE, OFF_THE_MIDDLE = 0.35, 15.0
+PAUSE_SHARE, PAUSE_MS = 0.3, (300.0, 3000.0)
 # From one note of a double tap to the other, in time and in note radii. Most
 # maps put both on one spot, but one in ten of theirs are over 2 radii apart.
 DOUBLED_MS, DOUBLED_APART = (1.0, 35.0), 3.0
@@ -686,13 +691,21 @@ def with_spinner(chart: Chart, rng: np.random.Generator) -> Chart:
     spinner = HitObject(SPINNER, 256, 192, start, end, True)
     # A note may come right after the end, or a beat later.
     until = end + rng.uniform(20, 500)
-    others = [
-        obj
-        for obj in chart.objects
-        if obj.end_ms < start - 100 or obj.start_ms > until
-    ]
-    order = sorted([*others, spinner], key=lambda obj: obj.start_ms)
-    return replace(chart, objects=order)
+    pause = rng.uniform(*PAUSE_MS) if rng.random() < PAUSE_SHARE else 100.0
+    before = [obj for obj in chart.objects if obj.end_ms < start - pause]
+    after = [obj for obj in chart.objects if obj.start_ms > until]
+    before[-1:] = [_perhaps_in_the_middle(obj, rng) for obj in before[-1:]]
+    after[:1] = [_perhaps_in_the_middle(obj, rng) for obj in after[:1]]
+    return replace(chart, objects=[*before, spinner, *after])
+
+
+def _perhaps_in_the_middle(
+    note: HitObject, rng: np.random.Generator
+) -> HitObject:
+    if note.kind != CIRCLE or rng.random() > IN_THE_MIDDLE:
+        return note
+    x, y = rng.normal((256, 192), OFF_THE_MIDDLE)
+    return replace(note, x=float(x), y=float(y))
 
 
 def with_doubles(chart: Chart, rng: np.random.Generator) -> Chart:

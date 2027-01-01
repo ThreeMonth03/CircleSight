@@ -156,9 +156,13 @@ class Controller:
         elif self._queue:
             self._approach(now_ms, elapsed)
         else:
-            self.motion.step(self.motion.position, elapsed, 60)
+            self._rest(elapsed)
         spot = self.motion.position
         return Command(spot.real, spot.imag, self._holding, self._press_count)
+
+    def _rest(self, elapsed: float) -> None:
+        """Nothing is known to come."""
+        self.motion.step(self.motion.position, elapsed, 60)
 
     def rehearsal(self) -> Controller:
         """Return a copy to try commands on without any effect here."""

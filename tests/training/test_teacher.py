@@ -15,8 +15,8 @@ from osu_vision.datasets.patterns import (
 )
 from osu_vision.datasets.stacking import stacked
 from osu_vision.datasets.style import fit_chart, lab_style
-from osu_vision.learned.answer import APART_MS, LENGTH_MS
-from osu_vision.learned.journal import Journal
+from osu_vision.learned.answer import APART_MS, BESIDE_PX, LENGTH_MS
+from osu_vision.learned.journal import CENTRE, Journal
 from osu_vision.simulation.game import GREAT, Game
 from osu_vision.simulation.session import CLOCK_MS, Delays, Moment, run
 from osu_vision.training import teacher
@@ -173,3 +173,31 @@ def test_with_flashlight_it_knows_only_what_the_light_has_shown():
         waiting.append(len(teacher._queue))
     assert waiting[0] == 0
     assert waiting[1] >= 1
+
+
+def test_it_waits_beside_the_middle_where_a_spinner_may_show_up(monkeypatch):
+    """With Hidden a spinner is but a dot, which the cursor would cover."""
+    game = a_game("jump")
+    objects = [
+        HitObject(CIRCLE, 256, 192, time, time) for time in (1500.0, 3000.0)
+    ]
+    chart = replace(game.chart, objects=objects)
+    game = Game(chart, game.style, np.random.default_rng(3), False)
+    places = []
+    acts = game.act
+
+    def watch(now_ms, command):
+        places.append((now_ms, abs(complex(command.x, command.y) - CENTRE)))
+        acts(now_ms, command)
+
+    monkeypatch.setattr(game, "act", watch)
+    play(game)
+    assert (game.results == GREAT).all()
+    begins = places[0][0] + 250  # The hands start out in the middle.
+    waiting = [
+        away
+        for now_ms, away in places
+        if begins < now_ms < 1200 or 1700 < now_ms < 2700 or now_ms > 3200
+    ]
+    assert len(waiting) > 1000
+    assert min(waiting) > 0.9 * BESIDE_PX
