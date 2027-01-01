@@ -31,7 +31,7 @@ from osu_vision.learned.network import (
     PlayerShape,
     load_player,
     save_player,
-    telling,
+    taught_more,
 )
 from osu_vision.paths import CHECKPOINTS, LESSONS
 from osu_vision.simulation.shared_eyes import SharedEyes
@@ -83,7 +83,7 @@ class Settings:
     workers: int = 24
     device: str = "cuda"
     shape: PlayerShape = field(
-        default_factory=lambda: PlayerShape(noted=NOTED)
+        default_factory=lambda: PlayerShape(noted=NOTED, unsure=notes.UNSURE)
     )
 
     @property
@@ -218,7 +218,8 @@ class Trainer(Learner):
         model = PlayerNetwork(settings.shape).to(settings.device)
         if settings.start_from:
             known = load_player(settings.start_from, settings.device)
-            known = telling(known, settings.shape.noted)
+            shape = settings.shape
+            known = taught_more(known, shape.noted, shape.unsure)
             model.load_state_dict(known.state_dict())
         kept = asdict(settings)
         for name in ("workers", "device"):

@@ -10,7 +10,10 @@ import numpy as np
 from osu_vision.learned.remembered import Gone
 from osu_vision.perception.reading import Detection, Way
 
-HEADS, BALLS = 12, 8  # The most that are told: the soonest, the surest.
+# The most that are told: the soonest, the surest, and the likeliest of those
+# that may be no notes at all. They follow each other in the table.
+HEADS, BALLS, UNSURE = 12, 8, 6
+CERTAIN, KINDS = HEADS + BALLS, 3
 NEAR_DOTS = 4  # Told of each slider: those closest to its head or ball.
 # Units that bring usual values near one.
 WAY_UNIT_PX, LENGTH_UNIT_PX, RADIUS_UNIT_PX = 64, 128, 28
@@ -31,6 +34,11 @@ AGO = DOTS.stop + NEAR_DOTS  # Seconds since the note was seen: 0 if it is.
 FACTS = AGO + 1  # About each note. The first tells whether there is one.
 
 
+def kinds(rows: np.ndarray) -> np.ndarray:
+    """What stands in these rows: 0 heads, 1 balls, 2 unsure ones."""
+    return np.digitize(rows, (HEADS, CERTAIN))
+
+
 def note_table(
     heads: Sequence[Detection],
     balls: Sequence[Detection],
@@ -38,20 +46,23 @@ def note_table(
     dots: Sequence[complex] = (),
     gone: Sequence[Gone] = (),
     running_ms: Sequence[float | None] = (),
+    unsure: Sequence[Detection] = (),
 ) -> np.ndarray:
-    """One row per note, [HEADS + BALLS, FACTS].
+    """One row per note, [CERTAIN + UNSURE, FACTS].
 
     `stay_ms` is how long notes stay on the screen, once that is known. Those
     that are `gone` from sight stand among the others. `running_ms` tells of
     each ball how long it still goes on.
     """
-    table = np.zeros((HEADS + BALLS, FACTS), np.float32)
+    table = np.zeros((CERTAIN + UNSURE, FACTS), np.float32)
     coming = [(head, 0.0) for head in heads]
     coming += [(note.head, note.ago_ms) for note in gone]
+    maybe = [(head, 0.0) for head in unsure[:UNSURE]]
     soonest = sorted(coming, key=lambda note: note[0].approach)[:HEADS]
     lasting = zip_longest(balls, running_ms)
     surest = sorted(lasting, key=lambda ball: -ball[0].score)[:BALLS]
-    for row, (head, ago_ms) in enumerate(soonest):
+    told = [*enumerate(soonest), *enumerate(maybe, CERTAIN)]
+    for row, (head, ago_ms) in told:
         approach = float(np.clip(head.approach, *APPROACHES))
         left = approach * (stay_ms or 0.0) / 1000
         table[row, : DOTS.start] = _facts(head, approach, head.is_slider, left)

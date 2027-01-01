@@ -42,6 +42,9 @@ HEAD_GONE = 0.4
 # Its two ends look the same. A network that cannot know which is the head
 # gives each about half its trust, so both are told.
 LEAST_LATE = 0.2
+# Where sliders lie on top of each other a note scores far less. What scores
+# so much is told apart from the others, for somebody who knows more.
+LEAST_UNSURE, MOST_UNSURE = 0.1, 8
 
 
 class Network(Protocol):
@@ -140,8 +143,8 @@ def decode(
 ):
     """Turn one network output into what it shows.
 
-    These are heads, balls, a spinner flag, dots and the ends of sliders whose
-    heads are gone.
+    These are heads, balls, a spinner flag, dots, the ends of sliders whose
+    heads are gone, and what may be a head, the likeliest first.
     """
     stride = WIDTH / output.shape[-1]
 
@@ -182,9 +185,9 @@ def decode(
     ]
     spinning = bool(_peaks(output[SPIN], 0.5))
     balls = build(BALL, min(threshold, LEAST_BALL))
-    notes = build(HEAD, min(threshold, LEAST_LATE))
-    late = [note for note in notes if note.late]
-    heads = [
-        note for note in notes if not note.late and note.score > threshold
-    ]
-    return heads, balls, spinning, dots, late
+    notes = build(HEAD, min(threshold, LEAST_UNSURE))
+    late = [note for note in notes if note.late and note.score > LEAST_LATE]
+    early = [note for note in notes if not note.late]
+    heads = [note for note in early if note.score > threshold]
+    unsure = [note for note in early if note.score <= threshold]
+    return heads, balls, spinning, dots, late, unsure[:MOST_UNSURE]

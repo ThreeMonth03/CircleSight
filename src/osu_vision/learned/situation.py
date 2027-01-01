@@ -48,5 +48,6 @@ class Situation:
             reading.dots,
             self.remembered.gone(captured_ms, stay_ms),
             self.rollings.look(captured_ms, reading.balls),
+            reading.unsure,
         )
         return table, self.journal.facts(view)

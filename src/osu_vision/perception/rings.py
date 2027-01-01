@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol
 
@@ -45,6 +45,9 @@ SAME_STACK, SAME_FADING = 0.55, 0.04
 # Approaches at which notes with HD can be seen well enough to be labelled.
 FADED_SEEN = 0.4, 0.87
 RING_DOUBTS, FADED_DOUBTS = (0.006, 0.036), (0.02, 0.05)  # Sure, unsure.
+# At least, where the detector is unsure and no line is listed: nine in ten of
+# these are no notes.
+UNREAD_DOUBT = 0.2
 # Measured edges until the size counts as known, and how far the detector may
 # disagree with it. The network learned to cope with 12 percent.
 FEWEST_SIZES, SIZE_LIMIT = 20, 0.1
@@ -173,6 +176,10 @@ def _together(a: Detection, b: Detection) -> bool:
     return math.hypot(a.x - b.x, a.y - b.y) < most
 
 
+def _among(head: Detection, others: Iterable[Detection]) -> bool:
+    return any(_together(head, other) for other in others)
+
+
 def _edge(odds: np.ndarray) -> float | None:
     """The size of the note itself, unless other notes cover it."""
     lines = listed(odds)
@@ -203,6 +210,8 @@ class RingEye:
         if len(self._sizes) < FEWEST_SIZES:
             return None
         known = float(np.median(self._sizes))
+        if not heads:
+            return known
         if any(abs(head.radius / known - 1) < SIZE_LIMIT for head in heads):
             self._strange_ms = None
             return known
@@ -234,29 +243,30 @@ class RingEye:
         pixels: np.ndarray,
         balls: Sequence[Detection] = (),
         now_ms: float = 0.0,
-    ) -> list[Detection]:
-        """A spot with more notes than heads gets the missing ones.
+        unsure: Sequence[Detection] = (),
+    ) -> tuple[list[Detection], list[Detection]]:
+        """The notes that are there, and what may be one.
 
-        Heads for which nothing is listed keep their first reading, unless
-        that came from the circle around a ball: with HD only the first note
-        of a map has a ring, and anything like one beside a ball is that.
+        A spot with more notes than heads gets the missing ones. Heads for
+        which nothing is listed keep their first reading, unless that came
+        from the circle around a ball: with HD only the first note of a map
+        has a ring, and anything like one beside a ball is that.
         """
-        misread = set[tuple[float, float]]()
         self._circles.add(now_ms, balls)
+        circles: list[Detection] = []
         if self._hd_is_on(heads):
-            misread = {
-                (head.x, head.y)
+            circles = [
+                head
                 for head in heads
                 if not head.hidden and self._circles.near(head)
-            }
+            ]
             heads = [
-                replace(head, hidden=True)
-                if (head.x, head.y) in misread
-                else head
+                replace(head, hidden=True) if head in circles else head
                 for head in heads
             ]
-        if not heads:
-            return heads
+        unsure = [maybe for maybe in unsure if not _among(maybe, heads)]
+        if not heads and not unsure:
+            return [], []
         known = self._known(heads, now_ms)
         if known:
             heads = [
@@ -264,43 +274,69 @@ class RingEye:
                 for head in heads
                 if abs(head.radius / known - 1) < ODD_SIZE
             ]
-        assumed = known or float(np.median([head.radius for head in heads]))
-        places = [(head.x, head.y) for head in heads]
+        assumed = known or float(
+            np.median([head.radius for head in heads or unsure])
+        )
+        places = [(head.x, head.y) for head in [*heads, *unsure]]
         pictures = unroll(pixels, places, assumed)
-        answers = self._read(pictures)
+        every = self._read(pictures)
+        lit = [
+            replace(head, light=tuple(light))
+            for head, light in zip(
+                [*heads, *unsure], lights(pictures).tolist(), strict=True
+            )
+        ]
+        answers = every[: len(heads)]
         edges = [_edge(answer[EDGE]) for answer in answers]
         seen = [edge for edge in edges if edge]
         self._sizes.extend(assumed * edge for edge in seen)
         size = float(np.median(seen)) if seen and not known else 1.0
         asked = [
-            replace(
-                head,
-                radius=assumed * edge if edge else head.radius,
-                light=tuple(light),
-            )
-            for head, edge, light in zip(
-                heads, edges, lights(pictures).tolist(), strict=True
-            )
+            replace(head, radius=assumed * edge if edge else head.radius)
+            for head, edge in zip(lit, edges, strict=False)
         ]
         told = [
-            [
-                _Line(chance, approach, head)
-                for approach, chance in (
-                    _faded(answer, self._read.faded_bias)
-                    if head.hidden
-                    else _ringed(answer, size)
-                )
-            ]
+            self._lines(head, answer, size)
             for head, answer in zip(asked, answers, strict=True)
         ]
         found = [_note(line, asked) for line in _once_each(told)]
         unread = [
             head
             for head in asked
-            if (head.x, head.y) not in misread
-            and not any(_together(head, other) for other in found)
+            if not _among(head, circles) and not _among(head, found)
         ]
-        return unread + found
+        # What was thrown away here may be a note all the same.
+        bare = [head for head in circles if not _among(head, found)]
+        maybes = zip(lit[len(heads) :], every[len(heads) :], strict=True)
+        return unread + found, self._perhaps(maybes, bare, size)
+
+    def _perhaps(
+        self,
+        maybes: Iterable[tuple[Detection, np.ndarray]],
+        bare: list[Detection],
+        size: float,
+    ) -> list[Detection]:
+        """First those with a line, then the others, which are `bare`."""
+        confirmed, bare = [], list(bare)
+        for maybe, answer in maybes:
+            lines = self._lines(maybe, answer, size)
+            confirmed += [_timed(line, maybe) for line in lines]
+            if not lines:
+                bare.append(maybe)
+        bare.sort(key=lambda head: -head.score)
+        return confirmed + [
+            replace(head, doubt=max(head.doubt, UNREAD_DOUBT)) for head in bare
+        ]
+
+    def _lines(
+        self, head: Detection, answer: np.ndarray, size: float
+    ) -> list[_Line]:
+        listed = (
+            _faded(answer, self._read.faded_bias)
+            if head.hidden
+            else _ringed(answer, size)
+        )
+        return [_Line(chance, approach, head) for approach, chance in listed]
 
 
 def _ringed(answer: np.ndarray, size: float) -> Iterator[tuple[float, float]]:
@@ -368,11 +404,11 @@ def _note(line: _Line, asked: list[Detection]) -> Detection:
         ),
         key=lambda other: abs(other.approach - line.approach),
     )
-    sure, unsure = FADED_DOUBTS if head.hidden else RING_DOUBTS
-    return replace(
-        alike,
-        x=head.x,
-        y=head.y,
-        approach=line.approach,
-        doubt=sure + (unsure - sure) * (1 - line.chance),
-    )
+    return _timed(line, replace(alike, x=head.x, y=head.y))
+
+
+def _timed(line: _Line, note: Detection) -> Detection:
+    """This note with the time that the line tells."""
+    sure, unsure = FADED_DOUBTS if line.head.hidden else RING_DOUBTS
+    doubt = sure + (unsure - sure) * (1 - line.chance)
+    return replace(note, approach=line.approach, doubt=doubt)

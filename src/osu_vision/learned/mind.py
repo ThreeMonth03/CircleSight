@@ -10,9 +10,9 @@ from typing import Protocol
 import numpy as np
 
 from osu_vision.learned.answer import Answer
-from osu_vision.learned.notes import HEADS
+from osu_vision.learned.notes import CERTAIN, kinds
 
-# When, notes, which of them are balls, own facts, which seats of the memory
+# When, notes, the kind of each, own facts, which seats of the memory
 # are taken, then its keys and values, block by block -> path, presses, keys
 # held, and the keys and values of the seats taken now.
 Step = Callable[..., tuple[np.ndarray, ...]]
@@ -34,6 +34,7 @@ class Room:
     pictures: int  # So many earlier ones,
     longest_ms: float  # but none that is older than this.
     per_head: int
+    rows: int = CERTAIN  # Of the table. It ignores those it never learned.
 
 
 class Memory:
@@ -85,11 +86,10 @@ class Mind:
             self._first_ms = captured_ms
         self._forget(captured_ms)
         when = np.array([captured_ms - self._first_ms], np.float32)
-        rows = np.flatnonzero(table[:, 0])
-        balls = (rows >= HEADS).astype(np.int64)
+        rows = np.flatnonzero(table[: self._room.rows, 0])
         memory = self._memory
         path, press, held, keys, values = self._step(
-            when, table[rows], balls, own, memory.taken, *memory.parts
+            when, table[rows], kinds(rows), own, memory.taken, *memory.parts
         )
         self._pictures.append((captured_ms, memory.write(keys, values)))
         return Answer(path, press, held)

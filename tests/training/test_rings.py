@@ -185,7 +185,7 @@ def test_faded_readings_lose_their_pull_towards_the_middle():
         fresh = Flattening([approach])
         fresh.faded_bias.copy_(network.faded_bias)
         eye = RingEye(TorchRings(fresh, "cpu"))
-        ((note),) = eye.look(heads, np.zeros((HEIGHT, WIDTH, 9), np.uint8))
+        [note], _ = eye.look(heads, np.zeros((HEIGHT, WIDTH, 9), np.uint8))
         assert abs(note.approach - approach) < 0.015
 
 

@@ -109,10 +109,10 @@ def export_player(network: PlayerNetwork, output: Path) -> None:
         Step(network),
         examples,
         output,
-        input_names=["when", "table", "balls", "own", "taken", *parts],
+        input_names=["when", "table", "kinds", "own", "taken", *parts],
         dynamic_axes={
             "table": {0: "notes"},
-            "balls": {0: "notes"},
+            "kinds": {0: "notes"},
             "taken": {0: "remembered"},
             **{part: {1: "remembered"} for part in parts},
         },

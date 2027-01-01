@@ -20,6 +20,7 @@ from osu_vision.perception.rings import (
     RADII,
     RING,
     SAME_RING,
+    UNREAD_DOUBT,
     RingEye,
     bin_at,
     faded_radius,
@@ -66,8 +67,13 @@ def head(x, y, approach, **facts):
     return Detection(x, y, 0.9, approach, radius=RADIUS, **facts)
 
 
+def looked(eye, *given, **more):
+    """What is surely there."""
+    return eye.look(*given, **more)[0]
+
+
 def reread(heads, image, read=brightest):
-    return RingEye(read).look(heads, image)
+    return looked(RingEye(read), heads, image)
 
 
 def test_a_ring_becomes_a_straight_line_only_around_its_own_centre():
@@ -123,7 +129,7 @@ def test_a_wrong_idea_of_the_size_does_not_shift_the_approach():
     ]
     eye = RingEye(brightest)
     for _ in range(30):  # First from this frame alone, then from memory.
-        found = eye.look(heads, image)
+        found = looked(eye, heads, image)
         readings = sorted(note.approach for note in found)
         assert readings == pytest.approx([0.2, 0.4], abs=0.02)
         sizes = [note.radius for note in found]
@@ -136,9 +142,9 @@ def test_a_wrong_size_from_the_start_is_given_up():
     small = 0.7 * RADIUS
     menu = ring_image((60, 60, 0.3), radius=small)
     for _ in range(100):
-        eye.look([Detection(60, 60, 0.9, 0.3, radius=small)], menu)
+        looked(eye, [Detection(60, 60, 0.9, 0.3, radius=small)], menu)
     image = ring_image((140, 110, 0.4))
-    ((note),) = eye.look([head(140, 110, 0.3)], image)
+    ((note),) = looked(eye, [head(140, 110, 0.3)], image)
     assert note.approach == pytest.approx(0.4, abs=0.03)
     assert note.radius == pytest.approx(RADIUS, rel=0.03)
 
@@ -149,10 +155,10 @@ def test_a_cursor_that_passes_for_a_small_note_spoils_nothing(alone):
     eye, image = RingEye(brightest), ring_image((140, 110, 0.4))
     note, cursor = head(140, 110, 0.3), Detection(60, 60, 0.9, 0.5, radius=5)
     for _ in range(30):
-        eye.look([note], image)
+        looked(eye, [note], image)
     if alone:
-        eye.look([cursor], image)
-    ((told),) = eye.look([cursor, note], image)
+        looked(eye, [cursor], image)
+    ((told),) = looked(eye, [cursor, note], image)
     assert (told.x, told.y) == (140, 110)
     assert told.approach == pytest.approx(0.4, abs=0.02)
     assert told.radius == pytest.approx(RADIUS, rel=0.03)
@@ -161,14 +167,14 @@ def test_a_cursor_that_passes_for_a_small_note_spoils_nothing(alone):
 def test_the_size_is_forgotten_when_another_map_begins():
     eye, large = RingEye(brightest), 1.5 * RADIUS
     for _ in range(30):
-        eye.look([head(140, 110, 0.3)], ring_image((140, 110, 0.4)))
+        looked(eye, [head(140, 110, 0.3)], ring_image((140, 110, 0.4)))
     image = ring_image((60, 60, 0.2), (140, 110, 0.4), radius=large)
     notes = [
         Detection(x, y, 0.9, 0.5, radius=large)
         for x, y in ((60, 60), (140, 110))
     ]
     for now in range(0, 300, 16):
-        told = eye.look(notes, image, now_ms=float(now))
+        told = looked(eye, notes, image, now_ms=float(now))
         readings = sorted(note.approach for note in told)
         assert readings == pytest.approx([0.2, 0.4], abs=0.03)
 
@@ -280,7 +286,7 @@ def test_with_hidden_heads_of_one_stack_tell_of_the_same_notes(apart, notes):
 
 def seen_notes(eye, image, spots, hidden):
     for x in spots:
-        eye.look([head(x, 60, 0.6, hidden=hidden)], image)
+        looked(eye, [head(x, 60, 0.6, hidden=hidden)], image)
 
 
 @pytest.mark.parametrize("hidden", [False, True])
@@ -289,18 +295,20 @@ def test_with_hidden_a_ring_beside_a_ball_is_the_circle_around_it(hidden):
     eye, image = RingEye(brightest), ring_image((140, 110, 0.2))
     seen_notes(eye, image, (30, 90, 150, 210), hidden)
     ball = Detection(144, 110, 0.9, 0.0)
-    told = eye.look([head(140, 110, 0.2)], image, [ball], now_ms=100.0)
+    told = looked(eye, [head(140, 110, 0.2)], image, [ball], now_ms=100.0)
     assert len(told) == (0 if hidden else 1)
     # It closes and fades for a while after the ball has gone.
-    assert len(eye.look([head(140, 110, 0.2)], image, (), 300.0)) == len(told)
-    assert len(eye.look([head(140, 110, 0.2)], image, (), 400.0)) == 1
+    assert len(looked(eye, [head(140, 110, 0.2)], image, (), 300.0)) == len(
+        told
+    )
+    assert len(looked(eye, [head(140, 110, 0.2)], image, (), 400.0)) == 1
 
 
 def test_with_hidden_the_first_note_keeps_its_ring():
     """Shapes in the picture behind a real FREEDOM DiVE told of HD already."""
     eye, image = RingEye(brightest), ring_image((140, 110, 0.7))
     seen_notes(eye, image, (30, 90, 150, 210), hidden=True)
-    [first] = eye.look([head(140, 110, 0.7)], image)
+    [first] = looked(eye, [head(140, 110, 0.7)], image)
     assert first.approach == pytest.approx(0.7, abs=0.02)
 
 
@@ -309,9 +317,9 @@ def test_a_few_bends_of_sliders_do_not_tell_of_hidden():
     eye, image = RingEye(brightest), ring_image((140, 110, 0.2))
     for x in (30, 90, 150, 210, 250):
         bend = replace(head(x, 60, 0.6, hidden=True), score=0.5)
-        eye.look([bend], image)
+        looked(eye, [bend], image)
     ball = Detection(144, 110, 0.9, 0.0)
-    assert eye.look([head(140, 110, 0.2)], image, [ball])
+    assert looked(eye, [head(140, 110, 0.2)], image, [ball])
 
 
 def test_hidden_is_not_turned_on_in_the_middle_of_a_song():
@@ -319,14 +327,51 @@ def test_hidden_is_not_turned_on_in_the_middle_of_a_song():
     seen_notes(eye, image, range(20, 260, 20), hidden=False)
     seen_notes(eye, image, (30, 90, 150, 210, 250), hidden=True)
     ball = Detection(144, 110, 0.9, 0.0)
-    assert eye.look([head(140, 110, 0.2)], image, [ball])
+    assert looked(eye, [head(140, 110, 0.2)], image, [ball])
 
 
 def test_one_shape_that_stays_does_not_tell_of_hidden():
     eye, image = RingEye(brightest), ring_image((140, 110, 0.2))
     seen_notes(eye, image, [90] * 30, hidden=True)
     ball = Detection(144, 110, 0.9, 0.0)
-    assert eye.look([head(140, 110, 0.2)], image, [ball])
+    assert looked(eye, [head(140, 110, 0.2)], image, [ball])
+
+
+def test_what_may_be_a_note_is_told_apart_with_the_time_of_its_ring():
+    """In KATASTROPHE sliders on top of each other made notes this faint."""
+    image = ring_image((140, 110, 0.4), (60, 60, 0.2))
+    faint = [
+        replace(head(60, 60, 0.3, is_slider=True), score=0.15),
+        replace(head(220, 60, 0.5), score=0.35),  # There is nothing.
+        replace(head(141, 110, 0.4), score=0.2),  # It is told already.
+    ]
+    surely, perhaps = RingEye(brightest).look(
+        [head(140, 110, 0.4)], image, unsure=faint
+    )
+    assert [note.x for note in surely] == [140]
+    ringed, bare = perhaps
+    assert (ringed.x, ringed.score, ringed.is_slider) == (60, 0.15, True)
+    assert ringed.approach == pytest.approx(0.2, abs=0.02)
+    assert (bare.x, bare.approach) == (220, 0.5)
+    assert ringed.doubt < 0.04 < UNREAD_DOUBT <= bare.doubt
+
+
+def test_what_may_be_a_note_is_told_when_nothing_is_sure():
+    faint = replace(head(60, 60, 0.3), score=0.15)
+    eye, image = RingEye(brightest), ring_image((60, 60, 0.2))
+    surely, [perhaps] = eye.look([], image, unsure=[faint])
+    assert not surely
+    assert perhaps.approach == pytest.approx(0.2, abs=0.02)
+
+
+def test_with_hidden_what_looks_like_the_circle_of_a_ball_is_not_lost():
+    """Somebody who knows more may find that it is a note all the same."""
+    eye, image = RingEye(brightest), ring_image((140, 110, 0.2))
+    seen_notes(eye, image, (30, 90, 150, 210), hidden=True)
+    ball = Detection(144, 110, 0.9, 0.0)
+    surely, [perhaps] = eye.look([head(140, 110, 0.2)], image, [ball], 100.0)
+    assert not surely
+    assert (perhaps.x, perhaps.hidden) == (140, False)
 
 
 def test_a_note_is_told_how_bright_it_is_and_what_is_around_it():

@@ -23,6 +23,7 @@ from osu_vision.learned.answer import (
 from osu_vision.learned.curtain import Curtain
 from osu_vision.learned.journal import Pressed
 from osu_vision.learned.mind import Thinker
+from osu_vision.learned.notes import CERTAIN
 from osu_vision.learned.situation import Situation
 from osu_vision.perception.perception import Reading
 from osu_vision.perception.reading import Detection
@@ -92,7 +93,7 @@ class LearnedPilot:
         else:
             # A note can be due that nobody sees any more: with Hidden it
             # fades, and the cursor covers it. The table still holds it.
-            if idle and not table[:, 0].any():
+            if idle and not table[:CERTAIN, 0].any():
                 answer = beside_the_middle(answer, journal.position)
             commands = carry_out(answer, captured_ms, begin, journal)
         plan = Schedule(begin, commands)
