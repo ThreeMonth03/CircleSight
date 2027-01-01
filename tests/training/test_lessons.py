@@ -41,7 +41,8 @@ def test_every_combination_of_mods_is_practised_and_none_most_of_the_time():
     assert len(drawn) == 2 * 3 * 3 * 2  # HD, size, speed, FL.
     assert min(drawn.values()) > 20
     hidden = sum(n for mods, n in drawn.items() if "HD" in split_mods(mods))
-    assert 0.45 < hidden / 20_000 < 0.55
+    # A little less than half: stacks and lingering notes always have it.
+    assert 0.38 < hidden / 20_000 < 0.46
 
 
 def test_calm_charts_are_not_made_faster():
