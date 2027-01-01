@@ -59,7 +59,7 @@
 | 12-28 | Ojamajo de BANBAN! [<KusoFumen>] 12.3★，第一次打 | 玩家 v4，v12 | 90.99% | 799／87／11／18 |
 | 12-28 | EXILE [ERROR] 14.4★，第一次打 | 玩家 v4，v12 | 打到 73% 時失敗 | |
 
-12 月 28 日以後的實際遊玩各有一頁量測，最近的是 [v13](measurements/2026-12-31-real-play-v13.md)。12 月 26 日的學出來的玩家是比 v2 更早的版本。**手寫規則配 v12 還沒有實際打過。** 細節見量測：[12-26](measurements/2026-12-26-real-play.md)、[12-28](measurements/2026-12-28-real-play.md)。
+12 月 28 日以後的實際遊玩各有一頁量測，最近的是 [v14 和 v13](measurements/2027-01-01-real-play-v14.md)。12 月 26 日的學出來的玩家是比 v2 更早的版本。**手寫規則配 v12 還沒有實際打過。** 細節見量測：[12-26](measurements/2026-12-26-real-play.md)、[12-28](measurements/2026-12-28-real-play.md)。
 
 ## 真實錄影
 
