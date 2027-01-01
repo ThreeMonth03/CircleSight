@@ -53,6 +53,9 @@ from osu_vision.workers import worker_pool
 # Training seeds stay below those of the exam and of held out lessons.
 TRAINING_SEED, HELD_OUT_SEED = 777, 778
 PICTURES_PER_FILE = 2_500
+# Mistakes of this many rounds are practised. Older ones are mostly mended,
+# and those that are not come up again.
+REVIEWED_ROUNDS = 3
 HIDDEN_SHARE = 0.3  # A game with more hidden notes counts as one with HD.
 PRESS_SPREAD_BINS = 0.8
 SOON_MS = 60.0  # Presses this soon after the plan begins are examined.
@@ -293,8 +296,12 @@ class Course:
             return self._jobs(folder, TRAINING, seed, count)
         jobs = self._jobs(folder, TRAINING, seed, settings.round_pictures)
         share = settings.player_share
+        before = range(max(0, number - REVIEWED_ROUNDS), number)
+        review = tuple(self.lessons / f"round_{one:02d}" for one in before)
         return [
-            replace(job, player=self.playing, player_share=share)
+            replace(
+                job, player=self.playing, player_share=share, review=review
+            )
             for job in jobs
         ]
 

@@ -49,6 +49,13 @@ from osu_vision.perception.perception import FLASHLIGHT, Eyes, Perception
 from osu_vision.simulation.game import Game
 from osu_vision.simulation.session import Delays, Moment, run
 from osu_vision.simulation.shared_eyes import Invitation, take_seat
+from osu_vision.training.mistakes import (
+    Place,
+    around,
+    draw_place,
+    note_down,
+    places_lost,
+)
 from osu_vision.training.teacher import Shake, Slip, Teacher, UnsteadyHands
 
 SHOWN_MS = 100  # So far ahead the teacher shows every command.
@@ -66,6 +73,8 @@ RATES = 30, 45, 45, 45, 60, 80, 120  # Pictures per second.
 SMOOTH_SHARE = 0.4
 BUSY_RATES = 25.0, 40.0
 SPINNER_SHARE = 0.12  # Of the games; few charts have one.
+# Of the games: places where the player lost a note in the rounds before.
+REVIEW_SHARE = 0.35
 # Few maps have double taps, but where they do each one breaks the combo. A
 # player that met them only by themselves pressed once for two in a real map.
 DOUBLED_SHARE = 0.15
@@ -140,6 +149,7 @@ class Job:
     pictures: int  # At least so many.
     player: Path | None = None  # Without one, only the teacher plays.
     player_share: float = 0.0  # Of the games.
+    review: tuple[Path, ...] = ()  # Lessons whose mistakes are practised.
 
 
 @dataclass(frozen=True)
@@ -187,6 +197,7 @@ class Lesson:
     ):
         dark = game.light is not None
         self.pages: list[Page] = []
+        self.slips_ms: list[float] = []  # By the clock of the game.
         self._game = game
         self._perception = Perception(
             eyes, tracking=FLASHLIGHT if dark else None
@@ -211,6 +222,7 @@ class Lesson:
         told = self._mind(captured, table, own) if self._mind else None
         slipped = self._slip.carry_out(self._teacher, begin, LENGTH_MS)
         if slipped:
+            self.slips_ms.append(moment.now_ms)
             commands = slipped
         elif told:
             commands = carry_out(told, captured, begin, journal)
@@ -395,8 +407,16 @@ def _slow_chart(part: str, calm: bool, rng: np.random.Generator) -> _Drawn:
     return _Drawn(chart, draw_mods(rng, calm), perhaps_own_values)
 
 
-def sample_game(part: str, rng: np.random.Generator) -> Game:
-    """Any map, mods and look that the player may meet."""
+@dataclass(frozen=True)
+class Piece:
+    """What is played, before it gets a look."""
+
+    chart: Chart
+    mods: str
+
+
+def sample_piece(part: str, rng: np.random.Generator) -> Piece:
+    """Any map and mods that the player may meet."""
     slow = rng.random() < SLOW_SHARE
     calm = slow and rng.random() < 0.5
     drawn = _slow_chart(part, calm, rng) if slow else _quick_chart(part, rng)
@@ -411,9 +431,13 @@ def sample_game(part: str, rng: np.random.Generator) -> Game:
     chart = drawn.values(chart, rng)
     if not calm and rng.random() < DOUBLED_SHARE:
         chart = with_doubles(chart, rng)
-    chart = perhaps_unshifted(chart, rng)
+    return Piece(perhaps_unshifted(chart, rng), mods)
+
+
+def set_up(piece: Piece, rng: np.random.Generator) -> Game:
+    """A game of it, in any look."""
+    chart, names = piece.chart, split_mods(piece.mods)
     style = _look(chart, rng)
-    names = split_mods(mods)
     style = replace(style, hidden="HD" in names)
     return Game(stacked(fit_chart(chart, style)), style, rng, "FL" in names)
 
@@ -443,19 +467,49 @@ def sample_delays(rng: np.random.Generator) -> Delays:
     )
 
 
-def _games(job: Job, eyes: Eyes) -> Iterator[list[Page]]:
+def review(place: Place, rng: np.random.Generator) -> Piece:
+    """The place where a note was lost, and what leads there."""
+    piece = sample_piece(place.part, np.random.default_rng(place.seed))
+    return replace(piece, chart=around(piece.chart, place.at_ms, rng))
+
+
+def _to_review(job: Job, seed: tuple[int, ...]) -> Place | None:
+    rng = np.random.default_rng((*seed, 1))
+    if job.review and rng.random() < REVIEW_SHARE:
+        return draw_place(job.review, rng)
+    return None
+
+
+@dataclass(frozen=True)
+class _Played:
+    pages: list[Page]
+    lost: list[Place]
+
+
+def _games(job: Job, eyes: Eyes) -> Iterator[_Played]:
     player = TorchPlayer(job.player) if job.player else None
     number = 0
     while True:
-        rng = np.random.default_rng((*job.seed, number))
+        seed = (*job.seed, number)
+        rng = np.random.default_rng(seed)
         number += 1
-        game = sample_game(job.part, rng)
-        if len(game.chart.objects) < FEWEST_NOTES:
+        place = _to_review(job, seed)
+        # The seed alone draws the piece, so that it can be reviewed later.
+        piece = review(place, rng) if place else sample_piece(job.part, rng)
+        if len(piece.chart.objects) < FEWEST_NOTES:
             continue
+        game = set_up(piece, rng)
         plays = player if rng.random() < job.player_share else None
         lesson = Lesson(game, eyes, rng, plays)
         run(game, sample_delays(rng), rng, lesson.decide)
-        yield lesson.pages
+        lost = []
+        if plays:
+            lost = places_lost(game.chart, game.results, lesson.slips_ms)
+        # What is lost in a review is kept for the next rounds.
+        home = place or Place(job.part, seed, 0.0)
+        yield _Played(
+            lesson.pages, [replace(home, at_ms=at_ms) for at_ms in lost]
+        )
 
 
 _eyes: Eyes | None = None  # Of this process, once it has taken a seat.
@@ -469,10 +523,11 @@ def sit_down(invitation: Invitation) -> None:
 def make(job: Job) -> Path:
     """Fill one file. It is complete or absent."""
     assert _eyes is not None
-    games, count = [], 0
-    for pages in _games(job, _eyes):
-        games.append(pages)
-        count += len(pages)
+    games, lost, count = [], [], 0
+    for played in _games(job, _eyes):
+        games.append(played.pages)
+        lost += played.lost
+        count += len(played.pages)
         if count >= job.pictures:
             break
     pages = [page for game in games for page in game]
@@ -482,6 +537,7 @@ def make(job: Job) -> Path:
     }
     arrays["length"] = np.array([len(game) for game in games])
     job.output.parent.mkdir(parents=True, exist_ok=True)
+    note_down(job.output, lost)
     partial = job.output.with_suffix(".partial")
     with partial.open("wb") as target:
         np.savez(target, allow_pickle=False, **arrays)
