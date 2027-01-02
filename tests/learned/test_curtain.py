@@ -4,7 +4,7 @@ from osu_vision.learned.curtain import ABSENT_MS, GONE_MS, Curtain
 from osu_vision.perception.reading import Detection
 
 FRAME_MS = 20
-LOGO = Detection(144, 62, 1.0, 0.5)
+LOGO = Detection(144, 62, 1.0, 0.5, radius=11.3)
 NOTE = Detection(50, 50, 1.0, 1.0)
 
 
@@ -40,6 +40,14 @@ def test_it_opens_soon_after_the_logo_is_gone():
 def test_a_note_anywhere_else_opens_it_at_once():
     """However short the time was without any: the first note counts."""
     assert up_at(lambda now: NOTE if now >= 300 else None) == 300
+
+
+def test_a_first_note_of_another_size_is_not_the_logo():
+    """M.E.C.O. begins right there, and its first ring tells how long notes
+    stay. Without it a whole song with EZHDHT was played out of time.
+    """
+    note = Detection(144, 62, 1.0, 1.0, radius=22.7)
+    assert up_at(lambda now: note) == 0
 
 
 def test_a_first_note_in_the_place_of_the_logo_is_played():
