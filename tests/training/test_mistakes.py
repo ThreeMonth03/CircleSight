@@ -3,7 +3,9 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from osu_vision.datasets import library
 from osu_vision.datasets.beatmap import CIRCLE, Chart, HitObject
+from osu_vision.datasets.patterns import practice_chart
 from osu_vision.training.lessons import Job, _to_review, review, sample_piece
 from osu_vision.training.mistakes import (
     ONE_PLACE_MS,
@@ -68,8 +70,14 @@ def test_the_place_lies_inside_of_what_is_practised(chart):
         assert len(times) < 50
 
 
-def test_a_review_plays_the_chart_of_the_game_again(tmp_path):
+def drawn_chart(entry):
+    """In place of a downloaded one, which not every computer has."""
+    return practice_chart("mixed", np.random.default_rng(entry.map), 90)
+
+
+def test_a_review_plays_the_chart_again(tmp_path, monkeypatch):
     """Also of a game that was played when others were being reviewed."""
+    monkeypatch.setattr(library, "read", drawn_chart)
     note_down(tmp_path / "0000.npz", [Place("train", (1, 2), 0.0)])
     job = Job(tmp_path / "0001.npz", "train", (5, 0), 1, review=(tmp_path,))
     seed = next(
