@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
 
+import numpy as np
 import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
@@ -17,7 +18,6 @@ from osu_vision.learned import journal, notes
 from osu_vision.learned.answer import BINS, KNOTS
 
 TASK = "player"
-SEATS = 1 + notes.HEADS + notes.BALLS  # The player itself comes first.
 # Rotations at the start of a head: by time, across and down.
 WAVES_MS = (24.0, 60.0, 150.0, 400.0, 1000.0, 2600.0, 7000.0, 20000.0)
 WAVES_PX = (14.0, 40.0, 120.0, 400.0)
@@ -47,6 +47,7 @@ class PlayerShape:
     pictures: int = 160  # How many of them it remembers, unless they are
     longest_ms: float = 3400.0  # older: at few pictures per second.
     noted: int = 2  # The next presses that it tells.
+    unsure: int = 0  # How many it is told of what may be a note.
 
 
 def _waves(x: Tensor, lengths: tuple[float, ...]) -> Tensor:
@@ -168,7 +169,8 @@ class PlayerNetwork(nn.Module):
             raise ValueError(f"The width must be {PER_HEAD} for every head")
         self.note = self._reader(NOTE_INPUTS, width)
         self.own = self._reader(OWN_INPUTS, width)
-        self.kind = nn.Parameter(torch.randn(2, width) * 0.02)
+        kinds = notes.KINDS if shape.unsure else notes.KINDS - 1
+        self.kind = nn.Parameter(torch.randn(kinds, width) * 0.02)
         self.blocks = nn.ModuleList(
             _Block(width, shape.heads) for _ in range(shape.depth)
         )
@@ -188,9 +190,13 @@ class PlayerNetwork(nn.Module):
         )
 
     def embed(self, table: Tensor, own: Tensor):
-        """Seats [..., SEATS, width], whether taken, and their places."""
-        balls = torch.arange(table.shape[-2], device=table.device)
-        x = self.seats(table, (balls >= notes.HEADS).long(), own)
+        """Seats [..., 1 + rows, width], whether taken, and their places.
+
+        The player itself comes first.
+        """
+        table = table[..., : notes.CERTAIN + self.shape.unsure, :]
+        kinds = notes.kinds(np.arange(table.shape[-2]))
+        x = self.seats(table, torch.as_tensor(kinds, device=table.device), own)
         there = table[..., 0] > 0
         taken = torch.cat([torch.ones_like(there[..., :1]), there], -1)
         places = torch.cat(
@@ -198,9 +204,9 @@ class PlayerNetwork(nn.Module):
         )
         return x, taken, places
 
-    def seats(self, table: Tensor, balls: Tensor, own: Tensor) -> Tensor:
-        """The player itself, then the notes; `balls` is 1 for slider balls."""
-        rows = self._notes(table) + self.kind[balls]
+    def seats(self, table: Tensor, kinds: Tensor, own: Tensor) -> Tensor:
+        """The player itself, then the notes, each of its kind."""
+        rows = self._notes(table) + self.kind[kinds]
         return torch.cat([self._own(own)[..., None, :], rows], -2)
 
     def _notes(self, table: Tensor) -> Tensor:
@@ -293,9 +299,9 @@ class Step(nn.Module):
         super().__init__()
         self.network = network
 
-    def forward(self, when, table, balls, own, taken, *memory):
+    def forward(self, when, table, kinds, own, taken, *memory):
         """The memory: the keys of every block, then the values of each."""
-        x = self.network.seats(table, balls, own)[None]
+        x = self.network.seats(table, kinds, own)[None]
         places = torch.cat([own[None, journal.PLACE], table[:, notes.PLACE]])
         across, down = places[None, :, 0], places[None, :, 1]
         turns = turns_at(when.expand(1, x.shape[1]), across, down)
@@ -334,18 +340,24 @@ def _widened(weights: dict[str, Tensor]) -> dict[str, Tensor]:
     return weights
 
 
-def telling(network: PlayerNetwork, noted: int) -> PlayerNetwork:
-    """The same player, but it tells more presses.
+def taught_more(
+    network: PlayerNetwork, noted: int, unsure: int
+) -> PlayerNetwork:
+    """The same player, but it tells more presses and is told more notes.
 
-    Those that it never told begin like the last one that it did.
+    Presses that it never told begin like the last one that it did. Of what
+    may be a note it thinks at first as of any other note.
     """
     before = network.shape.noted
-    taught = PlayerNetwork(replace(network.shape, noted=noted))
+    taught = PlayerNetwork(replace(network.shape, noted=noted, unsure=unsure))
     weights = dict(network.state_dict())
     for name in ("press.weight", "press.bias"):
         rows = weights[name].unflatten(0, (before, BINS))
         chosen = [min(row, before - 1) for row in range(noted)]
         weights[name] = rows[chosen].flatten(0, 1)
+    if unsure and len(weights["kind"]) == notes.KINDS - 1:
+        kind = weights["kind"]
+        weights["kind"] = torch.cat([kind, kind[:1]])
     taught.load_state_dict(weights)
     return taught
 

@@ -29,9 +29,14 @@ CLEAR, CLEAR_HIDDEN = (0.08, 0.9), (0.4, 0.75)
 SURE = 0.6
 GROWN = 0.03  # An approach that rises by more belongs to another note.
 FEWEST_LOOKS, MOST_BENT = 4, 0.02
+# Of the looks at a ring, one in so many may lie off the line. While a note
+# comes up it can read too early, and that spoilt a whole ring of a real play.
+# But it must be followed for long: misreadings in a crowd never are.
+FEW_ARE_ODD, LONG_WAY = 5, 0.4
 # How far a note must be followed. Notes with HD that hide each other look like
 # one, whose fading stands still or jumps before long.
 LEAST_WAY, LEAST_WAY_HIDDEN = 0.12, 0.24
+LEAST_WAY_CLOSING = 0.3  # While it is still to be seen.
 POSSIBLE_MS = 150.0, 3000.0
 # One ring tells this time fairly well, one note that fades badly. But a whole
 # song of fading notes is off by a few percent only, always to the same side.
@@ -88,15 +93,22 @@ def _way_of(one: _Watched) -> float:
 
 def _stay_of(one: _Watched) -> float | None:
     """The whole time that a note stays, if its looks lie on a line."""
+    if len(one.looks) < FEWEST_LOOKS or _way_of(one) < one.least_way:
+        return None
     times, approaches = np.array(one.looks).T
-    if len(times) < FEWEST_LOOKS or _way_of(one) < one.least_way:
-        return None
     times = times - times[0]
-    slope, start = np.polyfit(times, approaches, 1)
-    bent = np.std(approaches - (start + slope * times))
-    if slope >= 0 or bent > MOST_BENT:
+    clear = not one.fades and _way_of(one) > LONG_WAY
+    odd = len(times) // FEW_ARE_ODD if clear else 0
+    for _ in range(odd + 1):
+        slope, start = np.polyfit(times, approaches, 1)
+        off = approaches - (start + slope * times)
+        if np.std(off) <= MOST_BENT:
+            break
+        worst = np.argmax(np.abs(off))
+        times, approaches = np.delete([times, approaches], worst, axis=1)
+    else:
         return None
-    stay = -1 / slope
+    stay = -1 / slope if slope < 0 else 0.0
     return stay if POSSIBLE_MS[0] < stay < POSSIBLE_MS[1] else None
 
 
@@ -105,6 +117,7 @@ class Pace:
 
     def __init__(self):
         self._watched: list[_Watched] = []
+        self._first: list[_Watched] = []  # Rings, while nothing is known.
         self._rings: deque[_Ring] = deque(maxlen=RINGS)
         self._fades: deque[float] = deque(maxlen=FADES)
         self._faded: deque[bool] = deque(maxlen=LATEST)
@@ -119,7 +132,7 @@ class Pace:
     def ms(self) -> float | None:
         """From the first sight of a note until it is due, once known."""
         if not self._fades or np.mean(self._faded) < FADING:
-            return _middle(self._rings) if self._rings else None
+            return _middle(self._rings) if self._rings else self._guess()
         lit = _agree(self._lit)
         faded = float(np.median(self._lit if lit else self._fades))
         near = [
@@ -141,24 +154,31 @@ class Pace:
         self._circles.add(now_ms, balls)
         for stay in self._fading.add(now_ms, heads):
             self._learn_light(stay)
+        knows = bool(self._rings or self._fades)
         for head in heads:
-            if self._is_clear(head) and self._alone(head, heads):
-                self._look(now_ms, head)
-        finished = [
-            one for one in self._watched if now_ms - one.looks[-1][0] > LOST_MS
-        ]
-        for one in finished:
-            self._watched.remove(one)
-            stay, came_ms = _stay_of(one), one.looks[0][0]
-            if one.fades:
-                self._faded_ms = came_ms
-            if stay is None:
+            if not self._is_clear(head):
                 continue
-            self._faded.append(one.fades)
-            if one.fades:
-                self._learn_fade(stay)
-            else:
-                self._learn_ring(_Ring(stay, _way_of(one)), came_ms)
+            if not knows and not head.hidden:
+                self._look(now_ms, head, self._first)
+            if self._alone(head, heads):
+                self._look(now_ms, head, self._watched)
+        for one in self._watched[:]:
+            if now_ms - one.looks[-1][0] > LOST_MS:
+                self._watched.remove(one)
+                self._learn(one)
+
+    def _learn(self, one: _Watched) -> None:
+        """From a note that is not seen any more."""
+        stay, came_ms = _stay_of(one), one.looks[0][0]
+        if one.fades:
+            self._faded_ms = came_ms
+        if stay is None:
+            return
+        self._faded.append(one.fades)
+        if one.fades:
+            self._learn_fade(stay)
+        else:
+            self._learn_ring(_Ring(stay, _way_of(one)), came_ms)
 
     def _is_clear(self, head: Detection) -> bool:
         first, last = CLEAR_HIDDEN if head.hidden else CLEAR
@@ -173,17 +193,29 @@ class Pace:
         ]
         return sum(near) == 1
 
-    def _look(self, now_ms: float, head: Detection) -> None:
-        for one in self._watched:
+    def _guess(self) -> float | None:
+        """By the rings that are still closing, even in a crowd.
+
+        A map can begin with a stream, and then no note lies alone for long.
+        """
+        rings = [
+            _Ring(stay, _way_of(one))
+            for one in self._first
+            if _way_of(one) > LEAST_WAY_CLOSING and (stay := _stay_of(one))
+        ]
+        return _middle(rings) if rings else None
+
+    def _look(
+        self, now_ms: float, head: Detection, watched: list[_Watched]
+    ) -> None:
+        for one in watched:
             fits = head.approach <= one.looks[-1][1] + GROWN
             if fits and one.is_at(head, SAME_PX):
                 one.looks.append((now_ms, head.approach))
                 return
         least = LEAST_WAY_HIDDEN if head.hidden else LEAST_WAY
         looks = [(now_ms, head.approach)]
-        self._watched.append(
-            _Watched(head.x, head.y, least, head.hidden, looks)
-        )
+        watched.append(_Watched(head.x, head.y, least, head.hidden, looks))
 
     def _learn_ring(self, ring: _Ring, came_ms: float) -> None:
         self._rings_in_a_row += 1

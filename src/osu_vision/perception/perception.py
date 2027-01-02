@@ -41,6 +41,7 @@ class Reading:
     dots: Sequence[complex] = ()  # Of sliders, in frame pixels.
     # Both ends of sliders with HD that are due soon and have lost their heads.
     late: Sequence[Detection] = ()
+    unsure: Sequence[Detection] = ()  # Perhaps heads, the likeliest first.
 
 
 @dataclass(frozen=True)
@@ -91,12 +92,14 @@ class Perception:
             self._forget()
         self._last_ms = now_ms
         pixels = self._history.add(now_ms, frame)
-        heads, balls, spinning, dots, late = decode(
+        heads, balls, spinning, dots, late, unsure = decode(
             self._network(pixels), approach_bias=self._network.approach_bias
         )
         if self._ring_eye:
-            heads = self._ring_eye.look(heads, pixels, balls, now_ms)
-        return Reading(heads, balls, spinning, dots, late)
+            heads, unsure = self._ring_eye.look(
+                heads, pixels, balls, now_ms, unsure
+            )
+        return Reading(heads, balls, spinning, dots, late, unsure)
 
     def look(self, frame: np.ndarray, now_ms: float) -> Sight:
         """What is there and when to hit it."""

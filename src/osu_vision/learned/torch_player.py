@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from osu_vision.learned import notes
 from osu_vision.learned.mind import Mind, Room
 from osu_vision.learned.network import (
     PER_HEAD,
@@ -19,7 +20,12 @@ from osu_vision.learned.network import (
 def room_of(network: PlayerNetwork) -> Room:
     shape = network.shape
     return Room(
-        shape.depth, shape.heads, shape.pictures, shape.longest_ms, PER_HEAD
+        shape.depth,
+        shape.heads,
+        shape.pictures,
+        shape.longest_ms,
+        PER_HEAD,
+        notes.CERTAIN + shape.unsure,
     )
 
 

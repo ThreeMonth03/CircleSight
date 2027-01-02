@@ -59,8 +59,8 @@ def a_slider(dots_ms, after=(), **more):
 
 def test_the_dots_that_are_left_are_read_at_their_places():
     objects = a_slider((1150, 1400, 1650))
-    *_, before, _ = decoded(labels_of(objects, 950))
-    *_, halfway, _ = decoded(labels_of(objects, 1450))
+    _, _, _, before, *_ = decoded(labels_of(objects, 950))
+    _, _, _, halfway, *_ = decoded(labels_of(objects, 1450))
     places = [complex(*to_pixels((x, 200))) for x in (150, 200, 250)]
     assert np.allclose(
         sorted(before, key=lambda dot: dot.real), places, atol=2
@@ -214,14 +214,15 @@ def test_an_end_of_a_slider_is_told_with_little_trust_once_its_head_is_gone():
         output[HIDDEN, 40, column] = 6
         output[IS_SLIDER, 40, column] = slides
         output[APPROACH, 40, column] = approach
-    heads, *_, late = decode(output)
+    heads, *_, late, unsure = decode(output)
     assert not heads
+    assert sorted(round(note.approach, 1) for note in unsure) == [0.2, 0.6]
     assert [round(end.approach, 2) for end in late] == [0.2]
 
 
 def test_a_screen_full_of_false_peaks_stays_bounded():
     noise = np.random.default_rng(0).normal(0, 3, (CHANNELS, ROWS, COLUMNS))
-    heads, balls, *_, late = decode(noise.astype(np.float32))
+    heads, balls, *_, late, _ = decode(noise.astype(np.float32))
     assert len(heads) + len(late) == len(balls) == MOST_PEAKS
     assert min(head.score for head in heads) > 0.9
 

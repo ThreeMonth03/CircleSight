@@ -14,8 +14,10 @@ from osu_vision.datasets.beatmap import (
 from osu_vision.datasets.clips import (
     NEW,
     WanderingCursor,
+    buried_clips,
     covered_clips,
     sample_clips,
+    stacked_clips,
 )
 from osu_vision.datasets.patterns import (
     BESIDE_PX,
@@ -24,6 +26,7 @@ from osu_vision.datasets.patterns import (
     HARD,
     Writer,
     blanket,
+    flights,
     practice_chart,
     whips,
     with_dots,
@@ -35,7 +38,7 @@ from osu_vision.datasets.stacking import (
     stack_heights,
     stacked,
 )
-from osu_vision.frame import APPROACH, HEAD, HEIGHT, WIDTH
+from osu_vision.frame import APPROACH, BODY, HEAD, HEIGHT, HIDDEN, WIDTH
 
 
 def gaps(family):
@@ -55,8 +58,9 @@ def test_charts_are_playable_and_repeatable(family):
         vars(o)["start_ms"] for o in second.objects
     ]
     for before, after in zip(first.objects, first.objects[1:], strict=False):
-        # Only one family has notes while a slider is still running.
-        earliest = before.start_ms if family == "overlap" else before.end_ms
+        # Only these have notes while a slider is still running.
+        together = family in ("overlap", "flight")
+        earliest = before.start_ms if together else before.end_ms
         assert after.start_ms >= earliest - 1e-6
         assert 0 <= after.x <= 512 and 0 <= after.y <= 384
 
@@ -97,16 +101,31 @@ def test_short_sliders_of_a_chain_leave_as_long_a_rest_as_real_ones():
     assert {1, 2, 3} <= rests
 
 
-def test_whips_start_on_one_spot_and_are_too_fast_to_follow():
+def test_whips_stay_or_creep_and_are_too_fast_to_follow():
+    creeps = []
+    for seed in range(12):
+        w = Writer(np.random.default_rng(seed), HARD)
+        whips(w)
+        heads = np.array([(slider.x, slider.y) for slider in w.objects])
+        assert len(heads) >= 4
+        creeps.append(np.hypot(*np.diff(heads, axis=0).T).max())
+        for slider, after in pairwise(w.objects):
+            assert slider.end_ms <= after.start_ms
+            far = np.hypot(*(slider.path - slider.path[0]).T).max()
+            assert far > 80
+    assert min(creeps) < 0.1 and 2 < max(creeps) < 13
+
+
+def test_flights_leave_the_screen_while_the_next_ones_begin():
     w = Writer(np.random.default_rng(3), HARD)
-    whips(w)
-    heads = np.array([(slider.x, slider.y) for slider in w.objects])
-    assert len(heads) >= 4
-    assert np.ptp(heads, axis=0).max() < 1
+    flights(w)
+    starts = np.array([slider.start_ms for slider in w.objects])
+    ends = np.array([slider.end_ms for slider in w.objects])
+    assert ((starts[:, None] >= starts) & (starts[:, None] < ends)).sum() > 15
     for slider, after in pairwise(w.objects):
-        assert slider.end_ms <= after.start_ms
-        far = np.hypot(*(slider.path - heads[0]).T).max()
-        assert far > 80
+        assert np.hypot(*(slider.path[-1] - slider.path[0])) > 1000
+        assert np.hypot(after.x - slider.x, after.y - slider.y) < 70
+    assert w.now >= ends.max()
 
 
 def test_a_pile_stays_on_one_spot_without_the_usual_shift():
@@ -257,7 +276,7 @@ def test_practice_shows_cursors_of_many_sizes():
 
 
 def test_clips_join_three_frames_and_mostly_show_targets():
-    clips = list(sample_clips([], 150, np.random.default_rng(1)))
+    clips = list(sample_clips([], 400, np.random.default_rng(1)))
     assert {clip.pixels.shape for clip in clips} == {(HEIGHT, WIDTH, 9)}
     with_targets = [(c.labels.target[HEAD] == 1).any() for c in clips]
     assert np.mean(with_targets) > 0.6
@@ -280,6 +299,20 @@ def test_a_spinner_takes_the_place_of_the_notes_there():
             obj.end_ms < spinner.start_ms or obj.start_ms > spinner.end_ms
             for obj in others
         )
+
+
+def test_the_note_beside_a_spinner_often_lies_in_the_middle():
+    """There the cursor covers all that Hidden leaves of the spinner."""
+    rng, before, after = np.random.default_rng(3), [], []
+    for _ in range(60):
+        chart = with_spinner(practice_chart("stream", rng, 8), rng)
+        for one, other in pairwise(chart.objects):
+            if other.kind == SPINNER:
+                before.append(np.hypot(one.x - 256, one.y - 192))
+            elif one.kind == SPINNER:
+                after.append(np.hypot(other.x - 256, other.y - 192))
+    for away in (before, after):
+        assert 0.2 < np.mean(np.array(away) < 45) < 0.6
 
 
 def test_double_taps_come_up_among_the_notes_that_were_there():
@@ -331,7 +364,29 @@ def test_a_landing_has_nothing_else_beside_the_slider_and_its_note():
 def test_covered_clips_show_notes_that_have_just_come_up():
     """These moments are so rare that they have to be asked for."""
     fresh = 0
-    for clip in covered_clips(60, np.random.default_rng(2)):
+    for clip in covered_clips(150, np.random.default_rng(2)):
         heads = clip.labels.target[:, clip.labels.target[HEAD] == 1]
         fresh += bool((heads[APPROACH] > NEW[0]).any())
-    assert fresh > 40
+    assert fresh > 100
+
+
+def test_stacked_clips_show_several_faded_notes_on_one_spot():
+    """By chance hardly one picture in two hundred does, with DT."""
+    several = 0
+    for clip in stacked_clips(60, np.random.default_rng(2)):
+        rows, columns = np.nonzero(clip.labels.target[HEAD] == 1)
+        faded = clip.labels.target[HIDDEN, rows, columns] > 0
+        spots = np.stack([rows, columns], 1)[faded]
+        gaps = np.abs(spots[:, None] - spots).max(2)
+        several += bool(((gaps > 0) & (gaps < 6)).any())
+    assert several > 30
+
+
+def test_buried_clips_show_notes_below_sliders_mostly_with_rings():
+    ringed = below = 0
+    for clip in buried_clips(60, np.random.default_rng(2)):
+        rows, columns = np.nonzero(clip.labels.target[HEAD] == 1)
+        faded = clip.labels.target[HIDDEN, rows, columns] > 0
+        ringed += bool((~faded).any())
+        below += bool((clip.labels.target[BODY, rows, columns] > 0).any())
+    assert ringed > 30 and below > 40

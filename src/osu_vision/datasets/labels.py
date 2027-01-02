@@ -283,3 +283,7 @@ class Labels:
         cell = self._cell(point)
         if cell:
             self._peak(SPIN, cell, sigma=4)
+
+    def doubt_spinner(self) -> None:
+        """Nobody can tell whether there is one."""
+        self.weight[SPIN] = 0

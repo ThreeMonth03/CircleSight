@@ -20,8 +20,8 @@ from osu_vision.control.controller import Controller, Press, Timing
 from osu_vision.control.motion import UNHURRIED, Motion
 from osu_vision.datasets.beatmap import SLIDER, SPINNER, HitObject
 from osu_vision.datasets.style import Style
-from osu_vision.learned.answer import APART_MS
-from osu_vision.learned.journal import Journal, Pressed
+from osu_vision.learned.answer import APART_MS, BESIDE_PX
+from osu_vision.learned.journal import CENTRE, Journal, Pressed
 from osu_vision.perception.tracker import Track
 from osu_vision.simulation.game import TAIL_EARLY_MS, WAITING, Game
 from osu_vision.simulation.session import CLOCK_MS, Moment
@@ -38,6 +38,9 @@ TOO_EARLY_MS = 400.0  # A press does nothing to a note this far away.
 LIT_SHARE = 0.5  # Of a circle outside the light that still can be read.
 LEAST_ALPHA = 0.05
 FASTEST_SHARE = 0.5  # Of the speed without a hurry, to follow a ball.
+# A cursor in the middle covers the dot that is all of a spinner with Hidden.
+# So until a note there is due so soon, it waits beside it.
+GOES_IN_MS, WAITS_PX = 250.0, BESIDE_PX + 2
 SPARED = 1.2  # A key goes down again only so many radii from a note to come.
 # With several sliders at once: how far ahead it plans, how close to a place
 # is close enough in radii, and how long before a slider ends it is there.
@@ -190,6 +193,27 @@ class Teacher(Controller):
         arrive = max(at_ms - self.timing.settle_ms - now_ms, 0.0)
         arrive = min(arrive, self.timing.travel_ms)
         self.motion.step(stop.spot, elapsed, arrive)
+
+    def _approach(self, now_ms, elapsed):
+        spot = complex(self._queue[0].x, self._queue[0].y)
+        left = self._due(0, now_ms) - GOES_IN_MS
+        if left <= 0 or self._running or abs(spot - CENTRE) >= BESIDE_PX:
+            super()._approach(now_ms, elapsed)
+            return
+        arrive = min(left, self.timing.travel_ms)
+        self.motion.step(self._beside_the_middle(), elapsed, arrive)
+
+    def _rest(self, elapsed: float) -> None:
+        if abs(self.motion.position - CENTRE) >= BESIDE_PX:
+            super()._rest(elapsed)
+            return
+        self.motion.step(self._beside_the_middle(), elapsed, 60)
+
+    def _beside_the_middle(self) -> complex:
+        """The closest place from where the dot of a spinner can be seen."""
+        away = self.motion.position - CENTRE
+        direction = away / abs(away) if away else 1
+        return CENTRE + WAITS_PX * direction
 
     def _hits_nothing(self, now_ms: float) -> bool:
         """Whether a press here and now would spoil no note."""

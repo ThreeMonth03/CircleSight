@@ -164,3 +164,25 @@ def test_a_note_that_seems_to_fade_does_not_outweigh_many_rings():
     assert pace.ms == pytest.approx(1630.0, rel=0.02)
     watch(pace, 1630.0, 3, then)
     assert pace.ms == pytest.approx(1630.0, rel=0.02)
+
+
+def test_a_map_that_begins_with_a_stream_tells_by_its_first_ring():
+    """With Hidden only that one has a ring, and no note lies alone."""
+    pace, stay_ms = Pace(), 555.0
+    for now in np.arange(0, 0.5 * stay_ms, 22):
+        first = Detection(145, 138, 0.9, 1 - now / stay_ms, radius=22)
+        beside = Detection(149, 131, 0.9, 0.7, hidden=True, radius=22)
+        pace.add(now, [first, beside] if now > 100 else [first])
+    assert pace.ms == pytest.approx(stay_ms, rel=0.03)
+
+
+def test_a_first_look_that_reads_too_early_does_not_spoil_the_ring():
+    """These are the looks of a real play, which pressed 17 ms early."""
+    looks = {0: 0.85, 14: 0.89, 24: 0.86, 46: 0.8, 61: 0.74, 81: 0.68}
+    looks |= {97: 0.61, 116: 0.55, 122: 0.54, 139: 0.48, 152: 0.44}
+    looks |= {170: 0.38}
+    pace = Pace()
+    for now, approach in looks.items():
+        pace.add(now, [Detection(151, 188, 0.77, approach, radius=17)])
+    pace.add(300.0, [])
+    assert pace.ms == pytest.approx(300, rel=0.03)

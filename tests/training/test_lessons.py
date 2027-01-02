@@ -5,16 +5,21 @@ import pytest
 
 from osu_vision.datasets.beatmap import CIRCLE, Chart, HitObject
 from osu_vision.datasets.mods import split_mods, with_mods
+from osu_vision.training import lessons
 from osu_vision.training.lessons import (
     HARSHEST,
     HIGHEST_RATE,
+    LINGERING_MS,
     MOST_AT_ONCE,
     SHORTEST_GAP_MS,
     SLOWEST_PREEMPT_MS,
     TOP_SPEED,
     draw_mods,
     hurried,
+    lingering,
+    notes_on_stacks,
     rush,
+    stacked_chart,
     with_own_values,
 )
 
@@ -36,7 +41,8 @@ def test_every_combination_of_mods_is_practised_and_none_most_of_the_time():
     assert len(drawn) == 2 * 3 * 3 * 2  # HD, size, speed, FL.
     assert min(drawn.values()) > 20
     hidden = sum(n for mods, n in drawn.items() if "HD" in split_mods(mods))
-    assert 0.45 < hidden / 20_000 < 0.55
+    # A little less than half: stacks and lingering notes always have it.
+    assert 0.38 < hidden / 20_000 < 0.46
 
 
 def test_calm_charts_are_not_made_faster():
@@ -63,7 +69,17 @@ def test_own_values_do_not_fill_the_screen_with_a_stream():
     rng = np.random.default_rng(0)
     for _ in range(200):
         chart = with_own_values(a_chart(gap_ms=60), rng)
-        assert chart.preempt_ms <= 60 * MOST_AT_ONCE + 1
+        assert chart.preempt_ms <= 60 * MOST_AT_ONCE[1] + 1
+
+
+def test_lingering_notes_stay_as_long_as_the_exam_asks():
+    """18 at once were the most, and 60 ms apart that is a stay of 1080 ms."""
+    rng = np.random.default_rng(0)
+    roomy = [lingering(a_chart(100), rng).preempt_ms for _ in range(100)]
+    assert min(roomy) >= LINGERING_MS - 1
+    assert max(roomy) > 0.95 * SLOWEST_PREEMPT_MS
+    crowded = [lingering(a_chart(30), rng).preempt_ms for _ in range(100)]
+    assert crowded == pytest.approx([30 * MOST_AT_ONCE[1]] * 100)
 
 
 def test_a_chart_of_few_notes_gets_its_own_values_too():
@@ -85,6 +101,33 @@ def test_hurried_charts_stay_within_what_can_be_played(mods):
 def test_a_chart_at_the_limit_is_not_hurried():
     chart = a_chart(gap_ms=40)
     assert hurried(chart, np.random.default_rng(0)) is chart
+
+
+def stack(apart_ms, step_px=0.0):
+    notes = [
+        HitObject(CIRCLE, 100 + n * step_px, 100, n * apart_ms, n * apart_ms)
+        for n in range(8)
+    ]
+    return Chart("", 4, 9.4, 8, notes)
+
+
+def test_only_notes_that_follow_quickly_on_one_spot_are_on_stacks():
+    assert notes_on_stacks(stack(40)) == 7
+    assert notes_on_stacks(stack(90)) == 0
+    assert notes_on_stacks(stack(40, step_px=60)) == 0
+
+
+def test_stacks_are_practised_with_hidden_and_as_quick_as_they_break(
+    monkeypatch,
+):
+    """A quarter of a beat at 170 BPM is only quick enough with DT."""
+    charts = {"slow": stack(90 / 1.02), "spread": stack(40, step_px=60)}
+    drawn = iter([charts["spread"]] + 80 * [charts["slow"]])
+    monkeypatch.setattr(lessons, "draw", lambda *_: [next(drawn)])
+    chart, mods = stacked_chart("", np.random.default_rng(1))
+    assert "HD" in mods
+    assert "DT" in mods
+    assert notes_on_stacks(with_mods(chart, mods)) >= 6
 
 
 def test_a_rush_reaches_the_speed_that_nobody_has_mapped():

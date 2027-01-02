@@ -6,7 +6,7 @@ charts, some from the real charts that training may read.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from itertools import islice, pairwise
 
@@ -21,7 +21,7 @@ from osu_vision.datasets.beatmap import (
     HitObject,
 )
 from osu_vision.datasets.interface import Interface, render_menu
-from osu_vision.datasets.labels import Labels
+from osu_vision.datasets.labels import BEYOND_EDGE, Labels
 from osu_vision.datasets.mods import SPEEDS, at_speed
 from osu_vision.datasets.patterns import (
     EASY,
@@ -38,7 +38,13 @@ from osu_vision.datasets.scene import (
     label_moment,
 )
 from osu_vision.datasets.stacking import perhaps_unshifted, stacked
-from osu_vision.datasets.style import Skin, Style, fit_chart, sample_style
+from osu_vision.datasets.style import (
+    OSU_CENTRE,
+    Skin,
+    Style,
+    fit_chart,
+    sample_style,
+)
 from osu_vision.datasets.verdicts import GREAT, MEH, MISS, OK
 from osu_vision.frame import HEIGHT, HISTORY_LAGS_MS, WIDTH
 
@@ -48,6 +54,9 @@ POOR_SHARE = 0.4  # Pictures of a game that goes badly.
 BREAK_SHARE = 0.06  # Moments with an empty field and only the cursor.
 # Charts drawn so far aside that notes lie across the edge of the picture.
 ASIDE_SHARE, ASIDE_PX = 0.1, 80.0
+# Moments of which one note lies right across an edge. Few do by chance, and
+# those with their middle off-screen were seen one time in six.
+EDGE_SHARE = 0.05
 # Other players have other cursors, and the game can scale them with the
 # circles: then they are a quarter as large at CS 10 as at CS 4.
 OTHER_CURSORS, CURSOR_SIZES = 0.5, (0.25, 1.7)
@@ -68,22 +77,36 @@ FAMILY_SHARES = {
     "chain": 0.10,
     "extreme slider": 0.06,
     "maze": 0.08,
-    "overlap": 0.10,
+    "overlap": 0.08,
+    "flight": 0.02,
     "mixed": 0.07,
 }
 # Where the cursor follows a ball it is on it, give or take some pixels.
 HELD_SHARE, HELD_PX, HELD_LAG_MS = 0.7, 5.0, 10.0
+# How often a cursor rests this close to the middle while there is a spinner.
+# With HD that is a dot, which the cursor hides when it lies within its glow.
+RESTS_SHARE, RESTS_PX, GLOW_PX = 0.6, 30.0, 6.0
 # Where notes come up on sliders that still show. That passes so quickly that
 # by chance only one note in seven thousand is seen like this.
 # Most show little else, since among many notes it is learned very slowly.
 COVERED_SHARES = {
-    "landing": 0.6,
-    "chain": 0.2,
+    "landing": 0.3,
+    "coil": 0.4,
+    "chain": 0.1,
     "slider pile": 0.07,
     "heap": 0.06,
     "overlap": 0.07,
 }
-NEW, COVERED_HIDDEN = (0.45, 0.95), 0.85  # Of its time on the screen, left.
+NEW, HARD_HIDDEN = (0.45, 0.95), 0.85  # Of its time on the screen, left.
+# Notes whose discs lie below the bodies of many sliders. Only their rings
+# tell of them, so most are drawn without HD.
+BURIED_SHARES = {"flight": 0.5, "slider pile": 0.35, "overlap": 0.15}
+BURIED, BURIED_HIDDEN = (0.1, 0.95), 0.3
+# Notes on one spot. By chance one picture in two hundred shows some with HD
+# that stay for less than 330 ms.
+STACK_SHARES = {"stack": 0.6, "pile": 0.15, "uneven pile": 0.15, "heap": 0.1}
+STACKED = 0.33, 0.95
+ONE_SPOT = 0.55  # In note radii.
 PLAIN_SHARE = 0.5  # With the skin of the lab on black, as in most plays.
 # With HD they were misread only where notes stay for about 300 ms, as at AR10
 # with DT. Notes that stay 450 ms were never misread.
@@ -121,6 +144,11 @@ class WanderingCursor:
 
     def at(self, lag_ms: float) -> np.ndarray:
         return self.point - self.velocity * lag_ms
+
+    def hides(self, spot: np.ndarray, radius: float) -> bool:
+        """Whether nothing is to be seen of a dot of this size."""
+        apart = float(np.hypot(*(self.at(0.0) - spot)))
+        return self.visible and apart + radius < GLOW_PX * self.size
 
     def draw(self, image, lag_ms: float) -> None:
         if self.visible:
@@ -209,6 +237,17 @@ def _comes_up_on_slider(chart: Chart) -> list[HitObject]:
     return found
 
 
+def _stands_on_another(chart: Chart) -> list[HitObject]:
+    """Notes on the spot of an earlier one that shows at the same time."""
+    found = []
+    for before, note in pairwise(chart.objects):
+        away = np.hypot(before.x - note.x, before.y - note.y)
+        shows = before.start_ms > note.start_ms - chart.preempt_ms
+        if shows and away < ONE_SPOT * chart.radius:
+            found.append(note)
+    return [note for note in found if note.kind != SPINNER]
+
+
 def _moment(timeline: Timeline, style: Style, rng) -> float:
     objects = timeline.chart.objects
     if rng.random() < BREAK_SHARE:
@@ -237,6 +276,34 @@ def _held_ball(
     return None
 
 
+def _rest_beside(
+    cursor: WanderingCursor, spot: np.ndarray, rng: np.random.Generator
+) -> None:
+    angle, away = rng.uniform(0, 2 * np.pi), rng.uniform(0, RESTS_PX)
+    way = np.array([np.cos(angle), np.sin(angle)])
+    cursor.hold(spot + away * way, rng.normal(0, 0.05, 2))
+
+
+def _hides_spinner(cursor: WanderingCursor, style: Style) -> bool:
+    """With HD and no disc, nothing else of it is to be seen."""
+    dot = style.skin.spinner_dot * style.scale
+    bare = style.hidden and not style.skin.disc
+    return bare and cursor.hides(style.to_pixels(OSU_CENTRE), dot)
+
+
+def _across_an_edge(
+    note: HitObject, style: Style, rng: np.random.Generator
+) -> Style:
+    """Move the field until the middle of a note is about at an edge."""
+    far = np.array([WIDTH - 1.0, HEIGHT - 1.0])
+    spot = rng.uniform((0, 0), far)
+    axis = int(rng.integers(2))
+    beyond = style.radius * rng.uniform(-BEYOND_EDGE, BEYOND_EDGE)
+    spot[axis] = far[axis] + beyond if rng.random() < 0.5 else -beyond
+    here = style.to_pixels((note.x, note.y))
+    return replace(style, shift=style.shift + spot - here)
+
+
 def chart_clip(
     timeline: Timeline, style: Style, rng, now: float | None = None
 ) -> Clip:
@@ -253,6 +320,9 @@ def chart_clip(
     if held and rng.random() < HELD_SHARE:
         ball, velocity = held
         cursor.hold(ball + rng.normal(0, HELD_PX, 2), velocity)
+    spins = any(s.obj.kind == SPINNER for s in timeline.going_on(now))
+    if spins and rng.random() < RESTS_SHARE:
+        _rest_beside(cursor, style.to_pixels(OSU_CENTRE), rng)
     light = 0.0
     if rng.random() < LIGHT_SHARE:
         light = style.scale * rng.uniform(*LIGHT_RADIUS)
@@ -268,6 +338,8 @@ def chart_clip(
         cursor.draw(frame, lag)
         frames.append(interface.finish(frame))
     labels = label_moment(timeline, now, style, play)
+    if spins and _hides_spinner(cursor, style):
+        labels.doubt_spinner()
     if light:
         labels.darken(cursor.at(behind_ms), light)
     return Clip(np.concatenate(frames, 2), labels)
@@ -286,28 +358,57 @@ def covered_clips(count: int, rng: np.random.Generator) -> Iterator[Clip]:
     The border of the slider darkens where that of the note lights up, so in
     all they look like one note that is about to be due.
     """
-    return islice(_endless_covered(rng), count)
+    return islice(_endless_hard(COMES_UP, rng), count)
 
 
-def _endless_covered(rng: np.random.Generator) -> Iterator[Clip]:
+def stacked_clips(count: int, rng: np.random.Generator) -> Iterator[Clip]:
+    """Only moments with notes that lie on one another, mostly with HD."""
+    return islice(_endless_hard(ON_ONE_SPOT, rng), count)
+
+
+def buried_clips(count: int, rng: np.random.Generator) -> Iterator[Clip]:
+    """Only moments with notes below the bodies of sliders, mostly rings."""
+    return islice(_endless_hard(BELOW_SLIDERS, rng), count)
+
+
+@dataclass(frozen=True)
+class _Hard:
+    """Moments that are hard to read, and seldom drawn by chance."""
+
+    families: dict[str, float]
+    notes: Callable[[Chart], list[HitObject]]  # Those that it is about.
+    left: tuple[float, float]  # Of the time that they stay.
+    hidden: float = HARD_HIDDEN  # The share with HD.
+    speeds: tuple[float, ...] = (1.0,)
+
+
+COMES_UP = _Hard(COVERED_SHARES, _comes_up_on_slider, NEW)
+BELOW_SLIDERS = _Hard(
+    BURIED_SHARES, _comes_up_on_slider, BURIED, BURIED_HIDDEN
+)
+ON_ONE_SPOT = _Hard(
+    STACK_SHARES, _stands_on_another, STACKED, speeds=(1.0, SPEEDS["DT"])
+)
+
+
+def _endless_hard(hard: _Hard, rng: np.random.Generator) -> Iterator[Clip]:
     while True:
-        style = replace(
-            sample_style(rng), hidden=rng.random() < COVERED_HIDDEN
-        )
+        style = replace(sample_style(rng), hidden=rng.random() < hard.hidden)
         if rng.random() < BRIEF_SHARE:
             stay_ms = rng.uniform(*BRIEF_MS)
             style = replace(style, preempt=stay_ms, rate=SPEEDS["DT"])
         if rng.random() < PLAIN_SHARE:
             dark = np.zeros_like(style.background)
             style = replace(style, skin=Skin(), background=dark)
-        families, shares = zip(*COVERED_SHARES.items(), strict=True)
+        families, shares = zip(*hard.families.items(), strict=True)
         family = str(rng.choice(families, p=shares))
         chart = practice_chart(family, rng, SECONDS_PER_CHART, HARD)
+        chart = at_speed(chart, rng.choice(hard.speeds))
         timeline = Timeline(stacked(fit_chart(chart, style)))
-        notes = _comes_up_on_slider(timeline.chart)
+        notes = hard.notes(timeline.chart)
         for _ in range(MOMENTS_PER_CHART if notes else 0):
             note = notes[rng.integers(len(notes))]
-            now = note.start_ms - rng.uniform(*NEW) * style.preempt
+            now = note.start_ms - rng.uniform(*hard.left) * style.preempt
             yield chart_clip(timeline, style, rng, now)
 
 
@@ -324,5 +425,12 @@ def _endless_clips(
             aside = rng.uniform(-ASIDE_PX, ASIDE_PX, 2)
             style = replace(style, shift=style.shift + aside)
         timeline = Timeline(sample_chart(charts, style, rng))
+        notes = [o for o in timeline.chart.objects if o.kind != SPINNER]
         for _ in range(MOMENTS_PER_CHART):
-            yield chart_clip(timeline, style, rng)
+            if notes and rng.random() < EDGE_SHARE:
+                note = notes[rng.integers(len(notes))]
+                now = note.start_ms - rng.uniform(0, 0.9) * style.preempt
+                moved = _across_an_edge(note, style, rng)
+                yield chart_clip(timeline, moved, rng, now)
+            else:
+                yield chart_clip(timeline, style, rng)

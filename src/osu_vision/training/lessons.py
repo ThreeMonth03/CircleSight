@@ -10,12 +10,13 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
 
 from osu_vision.control.command import Command, Schedule
-from osu_vision.datasets.beatmap import Chart, approach_rate_for
+from osu_vision.datasets.beatmap import SPINNER, Chart, approach_rate_for
 from osu_vision.datasets.clips import FAMILY_SHARES
 from osu_vision.datasets.library import draw
 from osu_vision.datasets.mods import at_speed, split_mods, with_mods
@@ -48,6 +49,13 @@ from osu_vision.perception.perception import FLASHLIGHT, Eyes, Perception
 from osu_vision.simulation.game import Game
 from osu_vision.simulation.session import Delays, Moment, run
 from osu_vision.simulation.shared_eyes import Invitation, take_seat
+from osu_vision.training.mistakes import (
+    Place,
+    around,
+    draw_place,
+    note_down,
+    places_lost,
+)
 from osu_vision.training.teacher import Shake, Slip, Teacher, UnsteadyHands
 
 SHOWN_MS = 100  # So far ahead the teacher shows every command.
@@ -65,24 +73,40 @@ RATES = 30, 45, 45, 45, 60, 80, 120  # Pictures per second.
 SMOOTH_SHARE = 0.4
 BUSY_RATES = 25.0, 40.0
 SPINNER_SHARE = 0.12  # Of the games; few charts have one.
+# Of the games: places where the player lost a note in the rounds before.
+REVIEW_SHARE = 0.35
 # Few maps have double taps, but where they do each one breaks the combo. A
 # player that met them only by themselves pressed once for two in a real map.
 DOUBLED_SHARE = 0.15
 # Of the games: sliders that run at the same time, which only 40 of 2500 maps
 # have.
 OVERLAP_SHARE = 0.06
+# Of the games that are not slow: excerpts of real maps with HD where notes
+# follow on one spot as fast as streams do. Two in three combos of 9 to 15
+# stars broke there, and by chance only 4 games in 100 have such notes.
+STACKED_SHARE = 0.15
+STACK_GAPS_MS, STACK_STAY_MS, STACK_SPOT = (
+    (25.0, 65.0),
+    560.0,
+    0.6,
+)  # In radii.
+FEWEST_STACKED, STACK_TRIES = 6, 80
+STACK_MODS = "HD", "HDHR", "HDDT", "HDHRDT"
 DOTTED_SHARE = 0.25  # Charts whose sliders all get dots.
 # Each kind of mod is drawn by itself, so that every combination comes up.
-HIDDEN_CHANCE, FLASHLIGHT_CHANCE = 0.5, 0.12
+# Stacks and lingering notes always have HD, which makes it half of all games.
+HIDDEN_CHANCE, FLASHLIGHT_CHANCE = 0.42, 0.12
 SIZES = {"": 0.45, "HR": 0.35, "EZ": 0.2}
 SPEEDS = {"": 0.45, "DT": 0.35, "HT": 0.2}
 CALM_SPEEDS = {"": 0.7, "HT": 0.3}
 # Some charts get values that no mod would give them, up to those of OD 10
 # and AR 10 with DT, and down to AR 0 with HT, which shows notes for 2400 ms.
-# EZ shows up to 16 notes at once on the busiest maps.
 OWN_VALUES_SHARE = 0.4
 HIGHEST_RATE, HARSHEST = 11.0, 11.1
-MOST_AT_ONCE, SLOWEST_PREEMPT_MS = 18, 2400.0
+# The most notes at once, drawn for each chart. At the slowest the exam has 14
+# to 29 in most places and 40 in some, and with 18 at most none of its maps
+# could be practised as it asks them.
+MOST_AT_ONCE, SLOWEST_PREEMPT_MS = (18, 40), 2400.0
 # Only one chart in a hundred has 12 stars or more with its own values. Some
 # are hurried, up to the speed that DT can be set to and to streams as fast as
 # the fastest that people play.
@@ -106,6 +130,10 @@ SLOW_FAMILIES = {
     "stack": 0.05,
 }
 SLOW_PREEMPT_MS = 690.0
+# Of the slow games: real maps with HD whose notes stay for longer than this,
+# as at AR 3 and far below. By chance hardly any of them is crowded.
+LINGERING_SHARE, LINGERING_MS = 0.25, 1400.0
+LINGERING_MODS = "HD", "HDHR", "HDHT", "HDEZ"
 CALM = Level((65, 140), (50, 200), (12, 30), (60, 200))
 
 Arrays = dict[str, np.ndarray]
@@ -121,6 +149,7 @@ class Job:
     pictures: int  # At least so many.
     player: Path | None = None  # Without one, only the teacher plays.
     player_share: float = 0.0  # Of the games.
+    review: tuple[Path, ...] = ()  # Lessons whose mistakes are practised.
 
 
 @dataclass(frozen=True)
@@ -168,6 +197,7 @@ class Lesson:
     ):
         dark = game.light is not None
         self.pages: list[Page] = []
+        self.slips_ms: list[float] = []  # By the clock of the game.
         self._game = game
         self._perception = Perception(
             eyes, tracking=FLASHLIGHT if dark else None
@@ -192,6 +222,7 @@ class Lesson:
         told = self._mind(captured, table, own) if self._mind else None
         slipped = self._slip.carry_out(self._teacher, begin, LENGTH_MS)
         if slipped:
+            self.slips_ms.append(moment.now_ms)
             commands = slipped
         elif told:
             commands = carry_out(told, captured, begin, journal)
@@ -220,6 +251,34 @@ def _real_chart(part: str, slow: bool, rng: np.random.Generator) -> Chart:
             break
         chart = draw(part, 1, rng)[0]
     return _excerpt(chart, rng.uniform(*SECONDS), rng)
+
+
+def notes_on_stacks(chart: Chart) -> int:
+    """How many follow another on its spot as fast as in a stream."""
+    first, last = STACK_GAPS_MS
+    return sum(
+        first < after.start_ms - before.start_ms < last
+        and SPINNER not in (before.kind, after.kind)
+        and math.hypot(after.x - before.x, after.y - before.y)
+        < STACK_SPOT * chart.radius
+        for before, after in pairwise(chart.objects)
+    )
+
+
+def stacked_chart(part: str, rng: np.random.Generator) -> tuple[Chart, str]:
+    """An excerpt with quick stacks, and mods that hide them."""
+    for _ in range(STACK_TRIES):
+        whole, mods = draw(part, 1, rng)[0], str(rng.choice(STACK_MODS))
+        played = with_mods(whole, mods)
+        if (
+            played.preempt_ms < STACK_STAY_MS
+            and notes_on_stacks(played) >= FEWEST_STACKED
+        ):
+            for _ in range(4):
+                chart = _excerpt(whole, rng.uniform(*SECONDS), rng)
+                if notes_on_stacks(with_mods(chart, mods)) >= FEWEST_STACKED:
+                    return chart, mods
+    return _real_chart(part, False, rng), "HD"
 
 
 def _usual_chart(part: str, slow: bool, rng: np.random.Generator) -> Chart:
@@ -276,11 +335,22 @@ def draw_mods(rng: np.random.Generator, calm: bool = False) -> str:
     return hidden + size + speed + dark
 
 
+def longest_stay_ms(chart: Chart, most: int) -> float:
+    """So long that no more than this many notes are there at once."""
+    times = np.array([obj.start_ms for obj in chart.objects])
+    return float(min([SLOWEST_PREEMPT_MS, *(times[most:] - times[:-most])]))
+
+
+def perhaps_own_values(chart: Chart, rng: np.random.Generator) -> Chart:
+    if rng.random() < OWN_VALUES_SHARE:
+        return with_own_values(chart, rng)
+    return chart
+
+
 def with_own_values(chart: Chart, rng: np.random.Generator) -> Chart:
     """AR, CS and OD as somebody might set them, each by itself."""
-    times = np.array([obj.start_ms for obj in chart.objects])
-    crowds = times[MOST_AT_ONCE:] - times[:-MOST_AT_ONCE]
-    longest = min([SLOWEST_PREEMPT_MS, *crowds])
+    most = int(rng.integers(*MOST_AT_ONCE, endpoint=True))
+    longest = longest_stay_ms(chart, most)
     slowest = min(approach_rate_for(longest), HIGHEST_RATE)
     largest = 10.0 if rng.random() < 0.15 else 7.0
     window = 80 - 6 * rng.uniform(4, HARSHEST)  # In real milliseconds.
@@ -300,14 +370,57 @@ def hurried(chart: Chart, rng: np.random.Generator) -> Chart:
     return at_speed(chart, float(rng.uniform(1, most))) if most > 1 else chart
 
 
-def sample_game(part: str, rng: np.random.Generator) -> Game:
-    """Any map, mods and look that the player may meet."""
+def lingering(chart: Chart, rng: np.random.Generator) -> Chart:
+    """The same notes, each in sight for as long as the screen has room."""
+    longest = longest_stay_ms(chart, MOST_AT_ONCE[1])
+    stay_ms = float(rng.uniform(min(LINGERING_MS, longest), longest))
+    return replace(chart, approach_rate=approach_rate_for(stay_ms))
+
+
+def _keep(chart: Chart, _: np.random.Generator) -> Chart:
+    return chart
+
+
+@dataclass(frozen=True)
+class _Drawn:
+    chart: Chart
+    mods: str
+    # What to do about its AR, CS and OD once the mods are applied.
+    values: Callable[[Chart, np.random.Generator], Chart]
+
+
+def _quick_chart(part: str, rng: np.random.Generator) -> _Drawn:
+    if rng.random() < RUSH_SHARE:
+        mods = "HD" if rng.random() < HIDDEN_CHANCE else ""
+        return _Drawn(rush(rng), mods, perhaps_own_values)
+    if rng.random() < STACKED_SHARE:
+        return _Drawn(*stacked_chart(part, rng), _keep)
+    chart = _usual_chart(part, False, rng)
+    return _Drawn(chart, draw_mods(rng), perhaps_own_values)
+
+
+def _slow_chart(part: str, calm: bool, rng: np.random.Generator) -> _Drawn:
+    if rng.random() < LINGERING_SHARE:
+        mods = str(rng.choice(LINGERING_MODS))
+        return _Drawn(_real_chart(part, False, rng), mods, lingering)
+    chart = _usual_chart(part, True, rng)
+    return _Drawn(chart, draw_mods(rng, calm), perhaps_own_values)
+
+
+@dataclass(frozen=True)
+class Piece:
+    """What is played, before it gets a look."""
+
+    chart: Chart
+    mods: str
+
+
+def sample_piece(part: str, rng: np.random.Generator) -> Piece:
+    """Any map and mods that the player may meet."""
     slow = rng.random() < SLOW_SHARE
     calm = slow and rng.random() < 0.5
-    if not slow and rng.random() < RUSH_SHARE:
-        chart, mods = rush(rng), "HD" if rng.random() < HIDDEN_CHANCE else ""
-    else:
-        chart, mods = _usual_chart(part, slow, rng), draw_mods(rng, calm)
+    drawn = _slow_chart(part, calm, rng) if slow else _quick_chart(part, rng)
+    chart, mods = drawn.chart, drawn.mods
     if rng.random() < SPINNER_SHARE:
         chart = with_spinner(chart, rng)
     if rng.random() < DOTTED_SHARE:
@@ -315,13 +428,16 @@ def sample_game(part: str, rng: np.random.Generator) -> Game:
     chart = with_mods(chart, mods)
     if not calm and rng.random() < HURRIED_SHARE:
         chart = hurried(chart, rng)
-    if rng.random() < OWN_VALUES_SHARE:
-        chart = with_own_values(chart, rng)
+    chart = drawn.values(chart, rng)
     if not calm and rng.random() < DOUBLED_SHARE:
         chart = with_doubles(chart, rng)
-    chart = perhaps_unshifted(chart, rng)
+    return Piece(perhaps_unshifted(chart, rng), mods)
+
+
+def set_up(piece: Piece, rng: np.random.Generator) -> Game:
+    """A game of it, in any look."""
+    chart, names = piece.chart, split_mods(piece.mods)
     style = _look(chart, rng)
-    names = split_mods(mods)
     style = replace(style, hidden="HD" in names)
     return Game(stacked(fit_chart(chart, style)), style, rng, "FL" in names)
 
@@ -351,19 +467,49 @@ def sample_delays(rng: np.random.Generator) -> Delays:
     )
 
 
-def _games(job: Job, eyes: Eyes) -> Iterator[list[Page]]:
+def review(place: Place, rng: np.random.Generator) -> Piece:
+    """The place where a note was lost, and what leads there."""
+    piece = sample_piece(place.part, np.random.default_rng(place.seed))
+    return replace(piece, chart=around(piece.chart, place.at_ms, rng))
+
+
+def _to_review(job: Job, seed: tuple[int, ...]) -> Place | None:
+    rng = np.random.default_rng((*seed, 1))
+    if job.review and rng.random() < REVIEW_SHARE:
+        return draw_place(job.review, rng)
+    return None
+
+
+@dataclass(frozen=True)
+class _Played:
+    pages: list[Page]
+    lost: list[Place]
+
+
+def _games(job: Job, eyes: Eyes) -> Iterator[_Played]:
     player = TorchPlayer(job.player) if job.player else None
     number = 0
     while True:
-        rng = np.random.default_rng((*job.seed, number))
+        seed = (*job.seed, number)
+        rng = np.random.default_rng(seed)
         number += 1
-        game = sample_game(job.part, rng)
-        if len(game.chart.objects) < FEWEST_NOTES:
+        place = _to_review(job, seed)
+        # The seed alone draws the piece, so that it can be reviewed later.
+        piece = review(place, rng) if place else sample_piece(job.part, rng)
+        if len(piece.chart.objects) < FEWEST_NOTES:
             continue
+        game = set_up(piece, rng)
         plays = player if rng.random() < job.player_share else None
         lesson = Lesson(game, eyes, rng, plays)
         run(game, sample_delays(rng), rng, lesson.decide)
-        yield lesson.pages
+        lost = []
+        if plays:
+            lost = places_lost(game.chart, game.results, lesson.slips_ms)
+        # What is lost in a review is kept for the next rounds.
+        home = place or Place(job.part, seed, 0.0)
+        yield _Played(
+            lesson.pages, [replace(home, at_ms=at_ms) for at_ms in lost]
+        )
 
 
 _eyes: Eyes | None = None  # Of this process, once it has taken a seat.
@@ -377,10 +523,11 @@ def sit_down(invitation: Invitation) -> None:
 def make(job: Job) -> Path:
     """Fill one file. It is complete or absent."""
     assert _eyes is not None
-    games, count = [], 0
-    for pages in _games(job, _eyes):
-        games.append(pages)
-        count += len(pages)
+    games, lost, count = [], [], 0
+    for played in _games(job, _eyes):
+        games.append(played.pages)
+        lost += played.lost
+        count += len(played.pages)
         if count >= job.pictures:
             break
     pages = [page for game in games for page in game]
@@ -390,6 +537,7 @@ def make(job: Job) -> Path:
     }
     arrays["length"] = np.array([len(game) for game in games])
     job.output.parent.mkdir(parents=True, exist_ok=True)
+    note_down(job.output, lost)
     partial = job.output.with_suffix(".partial")
     with partial.open("wb") as target:
         np.savez(target, allow_pickle=False, **arrays)

@@ -26,3 +26,17 @@ def test_it_tells_of_each_ball_how_long_it_still_runs():
     rows = table[notes.HEADS : notes.HEADS + 2]
     assert rows[:, notes.PLACE].tolist() == [[90, 60], [50, 60]]
     assert rows[:, notes.LEFT].tolist() == [0, 0.25]
+
+
+def test_what_may_be_a_note_has_rows_of_its_own():
+    """So it never takes the place of a note that is sure."""
+    sure = [Detection(10.0 * n, 50, 0.9, approach=0.5) for n in range(20)]
+    maybe = [Detection(10.0 * n, 90, 0.2, approach=0.3) for n in range(20)]
+    table = note_table(sure, [], unsure=maybe)
+    assert (table[: notes.HEADS, 2] == 50).all()
+    assert (table[notes.CERTAIN :, 2] == 90).all()
+    assert table[notes.CERTAIN :, 1].tolist() == [
+        10.0 * n for n in range(notes.UNSURE)
+    ]
+    kinds = notes.kinds(np.flatnonzero(table[:, 0]))
+    assert kinds.tolist() == [0] * notes.HEADS + [2] * notes.UNSURE

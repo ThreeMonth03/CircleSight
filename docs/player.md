@@ -107,7 +107,7 @@ Flashlight 是例外：沒有圓圈亮著的時候該往哪裡照，沒有標準
 
 ## 結果
 
-**這些都是模擬考，不是遊玩成績**（實際遊玩見[量測](measurements/2027-01-01-real-play-v14.md)）。預設的玩家是 v13，2027-01-01，`artifacts/models/player_v13.pt`，眼睛是 `detector_v21` 和 `rings_v12`，停留時間用[修正後的估算](measurements/2027-01-01-length-of-stay.md)。v12 用它自己的眼睛 `detector_v19` 和 `rings_v7`，考的時候還沒有這個修正。其餘的程式和局都一樣：滑條畫法和遊戲一樣，游標不設實際的速度上限。
+**這些都是模擬考，不是遊玩成績**（實際遊玩見[量測](measurements/2027-01-02-real-play-v16.md)）。預設的玩家是 v13，2027-01-01，`artifacts/models/player_v13.pt`，眼睛是 `detector_v21` 和 `rings_v12`，停留時間用[修正後的估算](measurements/2027-01-01-length-of-stay.md)。v12 用它自己的眼睛 `detector_v19` 和 `rings_v7`，考的時候還沒有這個修正。其餘的程式和局都一樣：滑條畫法和遊戲一樣，游標不設實際的速度上限。
 
 `ladder` 是 9～15★ 的 96 首整首歌，全開難圖的模組：
 

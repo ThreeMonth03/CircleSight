@@ -14,6 +14,7 @@ from statistics import median
 
 import numpy as np
 
+from osu_vision.learned.joined import ONE_SPOT, QUICK_MS, Joined, Told
 from osu_vision.learned.journal import Pressed
 from osu_vision.perception.reading import Detection
 
@@ -43,9 +44,20 @@ class _Known:
     fair_ms: deque[float] = field(default_factory=lambda: deque(maxlen=LOOKS))
     hit: bool = False
     due_ms: float = 0.0
+    # Until when all pictures together tell of it, if it is known from them.
+    joined_ms: float | None = None
+
+    @property
+    def sure(self) -> bool:
+        return self.joined_ms is not None or self.looks >= FEWEST_LOOKS
+
+    def join(self, told: Told, now_ms: float) -> None:
+        self.head, self.seen_ms = told.head, told.seen_ms
+        self.due_ms, self.joined_ms = told.due_ms, now_ms
 
     def see(self, head: Detection, now_ms: float, due_ms: float) -> None:
         self.head, self.seen_ms = head, now_ms
+        self.joined_ms = None
         self.looks += 1
         self.dues_ms.append(due_ms)
         if FAIR[0] < head.approach < FAIR[1]:
@@ -59,7 +71,7 @@ class _Known:
 
     def may_be(self, end: Detection, due_ms: float) -> bool:
         """Whether this is an end of the same slider."""
-        if self.looks < FEWEST_LOOKS or abs(self.due_ms - due_ms) > LATE_MS:
+        if not self.sure or abs(self.due_ms - due_ms) > LATE_MS:
             return False
         other = end.way.steps[-1] if end.way and end.way.steps else 0j
         return self.is_at(end.x, end.y, LATE_PX) or self.is_at(
@@ -78,23 +90,58 @@ class Gone:
 class Remembered:
     def __init__(self, flashlight: bool = False):
         self._dark = flashlight
+        self._joined = Joined()
         self._known: list[_Known] = []
         self._pressed_ms = -np.inf  # The latest press that was looked at.
 
     def look(
         self, now_ms: float, heads: Sequence[Detection], stay_ms: float | None
     ) -> None:
-        """Take in what a picture shows."""
+        """Take in what a picture shows.
+
+        With HD all pictures together tell more than the latest one, but with
+        FL as well most of them show nothing.
+        """
         if stay_ms is None:
             return
-        same_ms = max(SAME_MS, SAME_SHARE * stay_ms)
+        told: list[Told] = []
+        if stay_ms < QUICK_MS and not self._dark:
+            told, new = self._joined.look(now_ms, heads, stay_ms)
+            heads = [head for head in heads if not head.hidden] + new
+        heads = [*heads, *(note.head for note in told)]
         dues = [now_ms + head.approach * stay_ms for head in heads]
+        first = len(heads) - len(told)
+        within = [SAME_PX] * first + [
+            ONE_SPOT * note.head.radius for note in told
+        ]
+        found = self._recognised(
+            heads, dues, within, max(SAME_MS, SAME_SHARE * stay_ms)
+        )
+        for h, head in enumerate(heads):
+            known = found.get(h)
+            if known is None:
+                known = _Known(head, now_ms)
+                self._known.append(known)
+            if h < first:
+                known.see(head, now_ms, dues[h])
+            else:
+                known.join(told[h - first], now_ms)
+        self._known = [k for k in self._known if self._lasts(k, now_ms)]
+
+    def _recognised(
+        self,
+        heads: Sequence[Detection],
+        dues_ms: list[float],
+        within_px: list[float],
+        same_ms: float,
+    ) -> dict[int, _Known]:
+        """Which heads, by number, are of notes that are known already."""
         fits = sorted(
             (off, h, k)
             for k, known in enumerate(self._known)
             for h, head in enumerate(heads)
-            if (off := abs(known.due_ms - dues[h])) < same_ms
-            and known.is_at(head.x, head.y, SAME_PX)
+            if (off := abs(known.due_ms - dues_ms[h])) < same_ms
+            and known.is_at(head.x, head.y, within_px[h])
         )
         found: dict[int, _Known] = {}
         taken: set[int] = set()
@@ -102,13 +149,7 @@ class Remembered:
             if h not in found and k not in taken:
                 taken.add(k)
                 found[h] = self._known[k]
-        for h, head in enumerate(heads):
-            known = found.get(h)
-            if known is None:
-                known = _Known(head, now_ms)
-                self._known.append(known)
-            known.see(head, now_ms, dues[h])
-        self._known = [k for k in self._known if self._lasts(k, now_ms)]
+        return found
 
     def missed(
         self, now_ms: float, late: Iterable[Detection], stay_ms: float | None
@@ -132,6 +173,8 @@ class Remembered:
     def _lasts(self, known: _Known, now_ms: float) -> bool:
         if known.due_ms < now_ms - TOO_LATE_MS:
             return False
+        if known.joined_ms is not None:
+            return known.joined_ms == now_ms
         faded = known.head.hidden and known.head.approach < FADES_BELOW
         return self._dark or faded or now_ms - known.seen_ms < BLINK_MS
 
@@ -166,6 +209,6 @@ class Remembered:
             for known in self._known
             if not known.hit
             and known.seen_ms < now_ms
-            and known.looks >= FEWEST_LOOKS
+            and known.sure
             and known.due_ms > now_ms - OVERDUE_MS
         ]

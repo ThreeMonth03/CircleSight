@@ -10,16 +10,18 @@ from osu_vision.learned.network import (
     PlayerShape,
     load_player,
     save_player,
-    telling,
+    taught_more,
 )
 from osu_vision.learned.torch_player import TorchPlayer
 
 PICTURES = 6
 
 
-def a_player(folder, depth=2, longest_ms=1e6):
+def a_player(folder, depth=2, longest_ms=1e6, unsure=notes.UNSURE):
     torch.manual_seed(1)
-    shape = PlayerShape(PER_HEAD, 1, depth, PICTURES, longest_ms)
+    shape = PlayerShape(
+        PER_HEAD, 1, depth, PICTURES, longest_ms, unsure=unsure
+    )
     network = PlayerNetwork(shape)
     # A new network does not move at all, which would hide differences.
     torch.nn.init.normal_(network.path.weight)
@@ -35,7 +37,7 @@ def path(tmp_path):
 def a_game(pictures, seed=0):
     rng = np.random.default_rng(seed)
     times = 5000 + 22.0 * np.arange(pictures) + rng.uniform(0, 5, pictures)
-    rows = notes.HEADS + notes.BALLS
+    rows = notes.CERTAIN + notes.UNSURE
     table = rng.random((pictures, rows, notes.FACTS)).astype(np.float32)
     table[..., 0] = rng.random((pictures, rows)) < 0.5
     own = rng.random((pictures, journal.FACTS)).astype(np.float32)
@@ -152,7 +154,7 @@ def test_a_player_from_before_the_dots_keeps_the_time_that_is_left(tmp_path):
 
 def test_a_player_that_is_to_tell_more_presses_keeps_what_it_knows(tmp_path):
     before = load_player(a_player(tmp_path), "cpu")
-    after = telling(before, before.shape.noted + 3)
+    after = taught_more(before, before.shape.noted + 3, notes.UNSURE)
     game = a_game(PICTURES)
     given = [torch.from_numpy(part).float()[None] for part in game]
     with torch.no_grad():
@@ -163,3 +165,34 @@ def test_a_player_that_is_to_tell_more_presses_keeps_what_it_knows(tmp_path):
     assert new[1].shape[-2] == known + 3
     assert torch.equal(old[1], new[1][..., :known, :])
     assert torch.equal(new[1][..., known, :], old[1][..., -1, :])
+
+
+def test_a_player_that_never_learned_of_unsure_notes_ignores_them(tmp_path):
+    path = a_player(tmp_path, unsure=0)
+    times, table, own = a_game(PICTURES)
+    without = table.copy()
+    without[:, notes.CERTAIN :] = 0
+    for answer, other in zip(
+        play(TorchPlayer(path).begin(), (times, table, own)),
+        play(TorchPlayer(path).begin(), (times, without, own)),
+        strict=True,
+    ):
+        assert np.array_equal(answer.press, other.press)
+
+
+def test_a_player_learns_of_unsure_notes_without_forgetting(tmp_path):
+    """At first it takes them for notes like any other."""
+    before = load_player(a_player(tmp_path, unsure=0), "cpu")
+    after = taught_more(before, before.shape.noted, notes.UNSURE).eval()
+    times, table, own = a_game(PICTURES)
+    table[:, : notes.UNSURE, 0] = 0
+    moved = table.copy()
+    moved[:, : notes.UNSURE] = table[:, notes.CERTAIN :]
+    moved[:, notes.CERTAIN :] = 0
+    given = [torch.from_numpy(part).float()[None] for part in (times, own)]
+    with torch.no_grad():
+        old, new = (
+            network(given[0], torch.from_numpy(rows)[None], given[1])
+            for network, rows in ((before, moved), (after, table))
+        )
+    torch.testing.assert_close(old[1], new[1], atol=1e-4, rtol=1e-4)

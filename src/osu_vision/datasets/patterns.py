@@ -26,6 +26,11 @@ from osu_vision.datasets.beatmap import (
 FIELD = np.array([512.0, 384.0])
 MARGIN = 24.0
 SPINNER_MS = 300.0, 6000.0  # From the shortest to a long one.
+# How often a circle before or after it lies in the middle, where the cursor
+# then covers all there is to see of a spinner with Hidden; how far off in
+# osu! pixels; and how often, and for how long, nothing comes before it.
+IN_THE_MIDDLE, OFF_THE_MIDDLE = 0.35, 15.0
+PAUSE_SHARE, PAUSE_MS = 0.3, (300.0, 3000.0)
 # From one note of a double tap to the other, in time and in note radii. Most
 # maps put both on one spot, but one in ten of theirs are over 2 radii apart.
 DOUBLED_MS, DOUBLED_APART = (1.0, 35.0), 3.0
@@ -217,11 +222,13 @@ def burst(w: Writer) -> None:
 
 
 def stack(w: Writer) -> None:
-    """Notes on exactly one place."""
+    """Notes on exactly one place, the last at times a slider."""
     gap = w.rng.choice([0.25, 0.5, 1.0])
     for _ in range(w.rng.integers(2, 7)):
         w.circle()
         w.wait(gap)
+    if w.rng.random() < 0.4:
+        w.slider(w.rng.choice([0.5, 1.0]), w.rng.uniform(40, 180))
     w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
 
 
@@ -316,6 +323,7 @@ def whips(w: Writer) -> None:
 
     Nobody can follow these. Who tries is away when the next one begins, as
     at 131 s of Nhelv [KATASTROPHE]: the hand has to stay where they start.
+    That spot creeps along at times, as at 43 s.
     """
     head, turn = w.spot.copy(), w.rng.uniform(0, 2 * np.pi)
     gap = float(w.rng.choice([0.25, 0.5], p=[0.8, 0.2]))
@@ -334,8 +342,12 @@ def whips(w: Writer) -> None:
     curve = "L" + "".join(f"|{x}:{y}" for x, y in corners[1:])
     walked = float(np.hypot(*np.diff(corners, axis=0).T).sum())
     path = slider_path(curve, corners[0], walked)
-    for _ in range(w.rng.integers(4, 25)):
-        w.along(path, lasts * w.beat_ms, 1, np.inf)
+    creeps = w.rng.uniform(1, 12) if w.rng.random() < 0.5 else 0.0
+    step = creeps * np.array([np.cos(turn), np.sin(turn)])
+    for index in range(w.rng.integers(4, 25)):
+        begins = np.clip(head + index * step, MARGIN, FIELD - MARGIN)
+        here = (path + begins - head).astype(path.dtype)
+        w.along(here, lasts * w.beat_ms, 1, np.inf)
         w.wait(gap - lasts)
     w.spot, w.heading = head, turn
     w.move(w.rng.uniform(*w.level.jump_px), 0.0)
@@ -367,6 +379,30 @@ def long_sliders(w: Writer) -> None:
         w.slider(beats, length, slides, w.rng.uniform(-0.4, 0.4))
         w.move(w.rng.uniform(20, w.level.jump_px[1]), w.rng.uniform(-1.5, 1.5))
         w.wait(0.5)
+
+
+def flights(w: Writer) -> None:
+    """Sliders whose balls fly off the screen and stay away for seconds.
+
+    Dozens last at once, and their bodies cover every note but its ring, as
+    at 142 s of Nhelv [KATASTROPHE].
+    """
+    gap = float(w.rng.choice([0.25, 0.5], p=[0.8, 0.2]))
+    lasts_ms = min(3000.0, w.rng.uniform(3, 32) * gap * w.beat_ms)
+    way, wide = w.rng.uniform(0, 2 * np.pi), w.rng.choice([0.0, 0.1])
+    to_and_fro = np.pi * (w.rng.random() < 0.4)
+    distance, apart = np.exp(w.rng.uniform(7, 11)), w.rng.uniform(5, 65)
+    for _ in range(w.rng.integers(6, 33)):
+        head, heading, begins = w.spot, w.heading, w.now
+        way += wide * w.rng.normal()
+        ahead = head + 100 * np.array([np.cos(way), np.sin(way)])
+        curve = f"L|{ahead[0]:.1f}:{ahead[1]:.1f}"
+        path = slider_path(curve, head, distance)
+        w.along(path, lasts_ms, 1, np.inf)
+        w.spot, w.heading, w.now = head, heading, begins
+        w.move(apart, to_and_fro + w.rng.normal(0, 0.5))
+        w.wait(gap)
+    w.now += lasts_ms
 
 
 def extreme_sliders(w: Writer) -> None:
@@ -481,9 +517,16 @@ def coils(w: Writer) -> None:
         w.along(path, beats * w.beat_ms, 1, np.inf)
         w.wait(float(w.rng.choice(SHORT_GAPS)))
         w.spot = middle + w.rng.uniform(-0.6, 0.6, 2) * radius
-        for _ in range(w.rng.integers(1, 4)):
+        creeps, turn = w.rng.choice([0.0, 0.0, w.rng.uniform(3, 30)]), 6.3
+        gap = w.rng.choice([0.125, 0.25], p=[0.3, 0.7])
+        for _ in range(w.rng.integers(1, 5)):
             w.circle()
-            w.wait(0.25)
+            w.move(creeps, w.rng.uniform(0, turn))
+            turn = 0.0
+            w.wait(gap)
+        if w.rng.random() < 0.3:
+            w.slider(gap, w.rng.uniform(20, 120))
+            w.wait(gap)
         w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
         w.wait(0.25)
 
@@ -628,9 +671,11 @@ FAMILIES: dict[str, dict[Phrase, float]] = {
     "slider": {long_sliders: 0.65, kick_sliders: 0.2, buzz_slider: 0.15},
     "extreme slider": {extreme_sliders: 0.85, jumps: 0.15},
     "chain": {chained_sliders: 0.5, coils: 0.4, jumps: 0.1},
+    "coil": {coils: 1.0},
     "landing": {landing: 1.0},
     "maze": {maze_slider: 0.6, jumps: 0.4},
     "overlap": {overlapping_sliders: 0.5, blanket: 0.35, jumps: 0.15},
+    "flight": {flights: 0.8, jumps: 0.2},
     "mixed": {
         jumps: 0.22,
         stream: 0.12,
@@ -686,13 +731,21 @@ def with_spinner(chart: Chart, rng: np.random.Generator) -> Chart:
     spinner = HitObject(SPINNER, 256, 192, start, end, True)
     # A note may come right after the end, or a beat later.
     until = end + rng.uniform(20, 500)
-    others = [
-        obj
-        for obj in chart.objects
-        if obj.end_ms < start - 100 or obj.start_ms > until
-    ]
-    order = sorted([*others, spinner], key=lambda obj: obj.start_ms)
-    return replace(chart, objects=order)
+    pause = rng.uniform(*PAUSE_MS) if rng.random() < PAUSE_SHARE else 100.0
+    before = [obj for obj in chart.objects if obj.end_ms < start - pause]
+    after = [obj for obj in chart.objects if obj.start_ms > until]
+    before[-1:] = [_perhaps_in_the_middle(obj, rng) for obj in before[-1:]]
+    after[:1] = [_perhaps_in_the_middle(obj, rng) for obj in after[:1]]
+    return replace(chart, objects=[*before, spinner, *after])
+
+
+def _perhaps_in_the_middle(
+    note: HitObject, rng: np.random.Generator
+) -> HitObject:
+    if note.kind != CIRCLE or rng.random() > IN_THE_MIDDLE:
+        return note
+    x, y = rng.normal((256, 192), OFF_THE_MIDDLE)
+    return replace(note, x=float(x), y=float(y))
 
 
 def with_doubles(chart: Chart, rng: np.random.Generator) -> Chart:
