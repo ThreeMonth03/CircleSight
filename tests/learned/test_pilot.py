@@ -49,14 +49,16 @@ def play(lead, delay_ms, notes, every_ms=400):
     Returns the pilot and when it pressed.
     """
     pilot, presses = LearnedPilot(Reader(), lead), []
-    for now in np.arange(0.0, every_ms * notes, FRAME_MS):
+    # It begins with nothing to see, so that the cursor goes to its spot.
+    for now in np.arange(-1120.0, every_ms * notes, FRAME_MS):
         moment = now - delay_ms
         # Shown from 250 ms before.
         due = every_ms * ((moment + 250) // every_ms)
         shown = moment - FLASH_MS
         hit = any(abs(at - due) < 150 and at <= shown for at in presses)
         left = (due - moment) / 1000
-        heads = [] if hit else [Detection(*SPOT, 1.0, left)]
+        seen = now >= 0 and not hit
+        heads = [Detection(*SPOT, 1.0, left)] if seen else []
         reading = Reading(heads, [], False)
         plan = pilot.plan(now, lambda seen=reading: seen, WAIT_MS)
         count = plan.commands[0].press
@@ -92,7 +94,7 @@ def test_it_finds_the_delay_from_when_notes_vanish(every_ms):
 def test_it_does_not_wait_where_it_would_hide_a_spinner():
     pilot = LearnedPilot(Reader(), Lead(17))
     nothing = Reading([], [], False)
-    for now in np.arange(0.0, 500, FRAME_MS):
+    for now in np.arange(0.0, 1500, FRAME_MS):
         plan = pilot.plan(now, lambda: nothing, WAIT_MS)
     last = plan.commands[-1]
     assert abs(complex(last.x, last.y) - CENTRE) > 15
@@ -106,3 +108,35 @@ def test_a_note_in_the_middle_is_not_avoided():
         plan = pilot.plan(now, lambda: note, WAIT_MS)
     last = plan.commands[-1]
     assert abs(complex(last.x, last.y) - CENTRE) < 1
+
+
+def test_it_keeps_still_on_the_loading_screen():
+    """The logo there looks like a note, and the game waits for calm."""
+    pilot = LearnedPilot(Reader(), Lead(17))
+    for now in np.arange(0.0, 3000, FRAME_MS):
+        ring = 0.5 - now % 500 / 1000
+        logo = Detection(144, 62, 1.0, ring, radius=11.3)
+        reading = Reading([logo], [], False)
+        plan = pilot.plan(now, lambda seen=reading: seen, WAIT_MS)
+        assert {(c.x, c.y, c.press) for c in plan.commands} == {
+            (CENTRE.real, CENTRE.imag, 0)
+        }
+
+
+def test_a_note_in_the_middle_is_not_left_when_it_fades():
+    """With Hidden nothing shows it any more, and it is still to be hit."""
+    pilot = LearnedPilot(Reader(), Lead(17))
+    spot, hits = (CENTRE.real, CENTRE.imag), {}
+    for now in np.arange(0.0, 1400, FRAME_MS):
+        # The first one teaches how long notes stay.
+        left = [(due_ms - now) / 1000 for due_ms in (800, 1400)]
+        heads = [
+            Detection(*spot, 1.0, share, hidden=True)
+            for share in left
+            if 0.3 < share < 1
+        ]
+        reading = Reading(heads, [], False)
+        plan = pilot.plan(now, lambda seen=reading: seen, WAIT_MS)
+        for command in plan.commands[:FRAME_MS]:
+            hits.setdefault(command.press, complex(command.x, command.y))
+    assert abs(hits[2] - CENTRE) < 1

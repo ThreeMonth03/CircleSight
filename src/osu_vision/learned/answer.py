@@ -131,6 +131,11 @@ def _hand(journal: Journal) -> Motion:
     return motion
 
 
+def keep_still(journal: Journal) -> list[Command]:
+    spot = journal.position
+    return [Command(spot.real, spot.imag, False, journal.count)] * LENGTH_MS
+
+
 def go_round(begin_ms: int, journal: Journal) -> list[Command]:
     """Turn a spinner. This needs no judgement, so nothing is learned."""
     motion, commands = _hand(journal), []
