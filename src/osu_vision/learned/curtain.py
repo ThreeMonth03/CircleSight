@@ -12,6 +12,9 @@ from osu_vision.perception.reading import Detection
 
 # Where the logo is, which depends on how much is written below it.
 LOGO_ASIDE_PX, LOGO_TOP, LOGO_BOTTOM = 3.0, 50.0, 80.0
+# The eyes read its radius as 10.9 to 11.7 in all real plays. Only notes of
+# CS 6.7 to 7.5 are as large.
+LOGO_RADIUS = 10.3, 12.3
 # So long without the logo, and the play has begun. On a light picture the eyes
 # miss it for up to 180 ms.
 GONE_MS = 250.0
@@ -20,8 +23,12 @@ ABSENT_MS = 1000.0
 
 
 def _like_the_logo(head: Detection) -> bool:
-    aside = abs(head.x - CENTRE_X)
-    return aside < LOGO_ASIDE_PX and LOGO_TOP < head.y < LOGO_BOTTOM
+    smallest, largest = LOGO_RADIUS
+    return (
+        abs(head.x - CENTRE_X) < LOGO_ASIDE_PX
+        and LOGO_TOP < head.y < LOGO_BOTTOM
+        and smallest < head.radius < largest
+    )
 
 
 class Curtain:

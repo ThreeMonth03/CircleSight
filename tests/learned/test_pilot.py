@@ -114,7 +114,8 @@ def test_it_keeps_still_on_the_loading_screen():
     """The logo there looks like a note, and the game waits for calm."""
     pilot = LearnedPilot(Reader(), Lead(17))
     for now in np.arange(0.0, 3000, FRAME_MS):
-        logo = Detection(144, 62, 1.0, 0.5 - now % 500 / 1000)
+        ring = 0.5 - now % 500 / 1000
+        logo = Detection(144, 62, 1.0, ring, radius=11.3)
         reading = Reading([logo], [], False)
         plan = pilot.plan(now, lambda seen=reading: seen, WAIT_MS)
         assert {(c.x, c.y, c.press) for c in plan.commands} == {
