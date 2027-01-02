@@ -7,7 +7,7 @@ from itertools import zip_longest
 
 import numpy as np
 
-from osu_vision.learned.remembered import Gone
+from osu_vision.learned.remembered import Coming
 from osu_vision.perception.reading import Detection, Way
 
 # The most that are told: the soonest, the surest, and the likeliest of those
@@ -31,7 +31,10 @@ LIGHT = slice(21, 24)
 DOTS = slice(LIGHT.stop, LIGHT.stop + 2 * NEAR_DOTS)  # As the way points.
 # After the places of the dots comes how many there are.
 AGO = DOTS.stop + NEAR_DOTS  # Seconds since the note was seen: 0 if it is.
-FACTS = AGO + 1  # About each note. The first tells whether there is one.
+# The share of the pictures that tell of it too, and by how many seconds they
+# put it later than this one. Both are 0 if none does, or without HD.
+BACKED, LATER = AGO + 1, AGO + 2
+FACTS = LATER + 1  # About each note. The first tells whether there is one.
 
 
 def kinds(rows: np.ndarray) -> np.ndarray:
@@ -40,33 +43,32 @@ def kinds(rows: np.ndarray) -> np.ndarray:
 
 
 def note_table(
-    heads: Sequence[Detection],
+    coming: Sequence[Coming],
     balls: Sequence[Detection],
     stay_ms: float | None = None,
     dots: Sequence[complex] = (),
-    gone: Sequence[Gone] = (),
     running_ms: Sequence[float | None] = (),
     unsure: Sequence[Detection] = (),
 ) -> np.ndarray:
     """One row per note, [CERTAIN + UNSURE, FACTS].
 
-    `stay_ms` is how long notes stay on the screen, once that is known. Those
-    that are `gone` from sight stand among the others. `running_ms` tells of
-    each ball how long it still goes on.
+    `stay_ms` is how long notes stay on the screen, once that is known, and
+    `running_ms` tells of each ball how long it still goes on.
     """
     table = np.zeros((CERTAIN + UNSURE, FACTS), np.float32)
-    coming = [(head, 0.0) for head in heads]
-    coming += [(note.head, note.ago_ms) for note in gone]
-    maybe = [(head, 0.0) for head in unsure[:UNSURE]]
-    soonest = sorted(coming, key=lambda note: note[0].approach)[:HEADS]
+    maybe = [Coming(head) for head in unsure[:UNSURE]]
+    soonest = sorted(coming, key=lambda note: note.head.approach)[:HEADS]
     lasting = zip_longest(balls, running_ms)
     surest = sorted(lasting, key=lambda ball: -ball[0].score)[:BALLS]
     told = [*enumerate(soonest), *enumerate(maybe, CERTAIN)]
-    for row, (head, ago_ms) in told:
+    for row, note in told:
+        head = note.head
         approach = float(np.clip(head.approach, *APPROACHES))
         left = approach * (stay_ms or 0.0) / 1000
         table[row, : DOTS.start] = _facts(head, approach, head.is_slider, left)
-        table[row, AGO] = ago_ms / 1000
+        table[row, AGO] = note.ago_ms / 1000
+        table[row, BACKED] = note.backing.share
+        table[row, LATER] = note.backing.later_ms / 1000
         if head.is_slider:
             table[row, DOTS.start : AGO] = _near(head, dots)
     for row, (ball, left_ms) in enumerate(surest, HEADS):

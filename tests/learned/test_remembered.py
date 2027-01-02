@@ -3,7 +3,7 @@ import pytest
 from osu_vision.learned import notes
 from osu_vision.learned.journal import Pressed
 from osu_vision.learned.notes import note_table
-from osu_vision.learned.remembered import Remembered
+from osu_vision.learned.remembered import Coming, Remembered
 from osu_vision.perception.reading import Detection, Way
 
 STAY_MS = 1200.0
@@ -81,7 +81,7 @@ def test_the_table_tells_how_long_a_note_has_been_out_of_sight():
     watch(memory, [1000], until_ms=900)
     seen = Detection(50.0, 60.0, 0.9, approach=0.6)
     gone = memory.gone(900.0, STAY_MS)
-    table = note_table([seen], [], STAY_MS, gone=gone)
+    table = note_table([Coming(seen), *gone], [], STAY_MS)
     assert table[0, notes.LEFT] == pytest.approx(0.1, abs=0.002)
     assert table[0, notes.AGO] > 0.25
     assert table[1, notes.AGO] == 0

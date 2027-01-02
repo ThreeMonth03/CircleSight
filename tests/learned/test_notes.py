@@ -2,6 +2,7 @@ import numpy as np
 
 from osu_vision.learned import notes
 from osu_vision.learned.notes import note_table
+from osu_vision.learned.remembered import Coming
 from osu_vision.perception.reading import Detection
 
 
@@ -16,7 +17,7 @@ def test_a_ball_is_told_the_closest_dots_and_how_many_there_are():
 
 def test_circles_are_told_no_dots():
     circle = Detection(100.0, 50.0, 1.0, approach=0.5)
-    table = note_table([circle], [], dots=[complex(108, 50)])
+    table = note_table([Coming(circle)], [], dots=[complex(108, 50)])
     assert not table[0, notes.DOTS.start :].any()
 
 
@@ -30,7 +31,9 @@ def test_it_tells_of_each_ball_how_long_it_still_runs():
 
 def test_what_may_be_a_note_has_rows_of_its_own():
     """So it never takes the place of a note that is sure."""
-    sure = [Detection(10.0 * n, 50, 0.9, approach=0.5) for n in range(20)]
+    sure = [
+        Coming(Detection(10.0 * n, 50, 0.9, approach=0.5)) for n in range(20)
+    ]
     maybe = [Detection(10.0 * n, 90, 0.2, approach=0.3) for n in range(20)]
     table = note_table(sure, [], unsure=maybe)
     assert (table[: notes.HEADS, 2] == 50).all()

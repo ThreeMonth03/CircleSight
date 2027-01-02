@@ -46,6 +46,7 @@ class _Known:
     due_ms: float = 0.0
     # Until when all pictures together tell of it, if it is known from them.
     joined_ms: float | None = None
+    backed: float = 0.0  # The share of them that do.
 
     @property
     def sure(self) -> bool:
@@ -54,10 +55,11 @@ class _Known:
     def join(self, told: Told, now_ms: float) -> None:
         self.head, self.seen_ms = told.head, told.seen_ms
         self.due_ms, self.joined_ms = told.due_ms, now_ms
+        self.backed = told.backed
 
     def see(self, head: Detection, now_ms: float, due_ms: float) -> None:
         self.head, self.seen_ms = head, now_ms
-        self.joined_ms = None
+        self.joined_ms, self.backed = None, 0.0
         self.looks += 1
         self.dues_ms.append(due_ms)
         if FAIR[0] < head.approach < FAIR[1]:
@@ -80,11 +82,20 @@ class _Known:
 
 
 @dataclass(frozen=True)
-class Gone:
-    """A note out of sight, with the approach that it must have by now."""
+class Backing:
+    """What the other pictures say of a note with HD."""
+
+    share: float = 0.0  # Of the pictures: those that tell of it too.
+    later_ms: float = 0.0  # Than read here it is due, by all of them.
+
+
+@dataclass(frozen=True)
+class Coming:
+    """A note still to come, with the approach that it must have by now."""
 
     head: Detection
-    ago_ms: float  # Since it was seen.
+    ago_ms: float = 0.0  # Since it was seen.
+    backing: Backing = Backing()
 
 
 class Remembered:
@@ -92,6 +103,7 @@ class Remembered:
         self._dark = flashlight
         self._joined = Joined()
         self._known: list[_Known] = []
+        self._told: list[Told] = []
         self._pressed_ms = -np.inf  # The latest press that was looked at.
 
     def look(
@@ -127,6 +139,21 @@ class Remembered:
             else:
                 known.join(told[h - first], now_ms)
         self._known = [k for k in self._known if self._lasts(k, now_ms)]
+        self._told = told
+
+    def seen(
+        self, now_ms: float, heads: Sequence[Detection], stay_ms: float | None
+    ) -> list[Coming]:
+        """The heads of the latest picture, with what the others say."""
+        backed = {id(note.line): note for note in self._told}
+        seen = []
+        for head in heads:
+            backing, note = Backing(), backed.get(id(head))
+            if note and stay_ms:
+                due_ms = now_ms + head.approach * stay_ms
+                backing = Backing(note.backed, note.due_ms - due_ms)
+            seen.append(Coming(head, backing=backing))
+        return seen
 
     def _recognised(
         self,
@@ -195,16 +222,17 @@ class Remembered:
             if under:
                 min(under, key=lambda known: known.due_ms).hit = True
 
-    def gone(self, now_ms: float, stay_ms: float | None) -> list[Gone]:
+    def gone(self, now_ms: float, stay_ms: float | None) -> list[Coming]:
         """What is still to come, but not in the latest picture."""
         if stay_ms is None:
             return []
         return [
-            Gone(
+            Coming(
                 replace(
                     known.head, approach=(known.due_ms - now_ms) / stay_ms
                 ),
                 now_ms - known.seen_ms,
+                Backing(known.backed),
             )
             for known in self._known
             if not known.hit

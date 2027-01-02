@@ -80,3 +80,25 @@ def test_a_note_that_was_hit_does_not_come_back():
     memory.press([Pressed(399, 101 + 80j)], radius=18.0)
     watch(memory, lambda _: DUES_MS[1:], range(404, 420, 16))
     assert dues_told(memory, 404) == pytest.approx(DUES_MS[1:], abs=2)
+
+
+def test_a_note_is_told_with_the_share_of_pictures_that_back_it():
+    """A third reads one 30 ms late, and one tells of a note that is not."""
+    memory, looks_ms = Remembered(), LOOKS_MS[3:12]
+    latest = looks_ms[-1]
+
+    def heads(number, now):
+        late = 30 if number % 3 == 0 else 0
+        dues = [400 + late, *([460] if now == latest else [])]
+        return [
+            Detection(100.0, 80.0, 0.9, (due - now) / STAY_MS, hidden=True)
+            for due in dues
+        ]
+
+    for number, now in enumerate(looks_ms):
+        shown = heads(number, now)
+        memory.look(float(now), shown, STAY_MS)
+    told = memory.seen(float(latest), shown, STAY_MS)
+    assert told[0].backing.share > 0.6
+    assert told[1].backing.share == 0
+    assert memory.gone(latest + 1.0, STAY_MS)[0].backing.share > 0.6

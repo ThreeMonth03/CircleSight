@@ -35,7 +35,9 @@ FAIR, FEWEST_FAIR = (0.45, 0.7), 3
 class Told:
     head: Detection
     due_ms: float
-    seen_ms: float  # When a picture showed it last.
+    seen_ms: float  # When a picture showed it last,
+    line: Detection  # and what was read there.
+    backed: float  # The share of the pictures that tell of it.
 
 
 def _surety(head: Detection) -> float:
@@ -113,7 +115,10 @@ class Joined:
                 approach=left_ms / stay_ms,
             )
             seen_ms = self._looks[of_look[last]][0]
-            told.append(Told(head, now_ms + left_ms, seen_ms))
+            backed = float(share[line])
+            told.append(
+                Told(head, now_ms + left_ms, seen_ms, lines[last], backed)
+            )
         latest = range(len(lines) - counts[-1], len(lines))
         new = [
             lines[line]

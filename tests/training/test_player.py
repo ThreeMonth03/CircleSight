@@ -17,6 +17,7 @@ from osu_vision.learned.answer import (
 )
 from osu_vision.learned.journal import Journal, View
 from osu_vision.learned.network import PER_HEAD, PlayerShape
+from osu_vision.learned.remembered import Coming
 from osu_vision.perception.reading import Detection, Way
 from osu_vision.training import checkpoint
 from osu_vision.training.lessons import write_down
@@ -150,7 +151,7 @@ def _part(x_sign, y_sign):
     path, press, keys = write_down(shown, 115.0, 140, log)
     own = log.facts(View(115.0, 140, False, 18.0))
     return {
-        "table": notes.note_table(heads, []),
+        "table": notes.note_table([Coming(head) for head in heads], []),
         "own": own,
         "path": path,
         "press": press,
