@@ -77,7 +77,8 @@ FAMILY_SHARES = {
     "chain": 0.10,
     "extreme slider": 0.06,
     "maze": 0.08,
-    "overlap": 0.10,
+    "overlap": 0.08,
+    "flight": 0.02,
     "mixed": 0.07,
 }
 # Where the cursor follows a ball it is on it, give or take some pixels.
@@ -89,11 +90,12 @@ RESTS_SHARE, RESTS_PX, GLOW_PX = 0.6, 30.0, 6.0
 # by chance only one note in seven thousand is seen like this.
 # Most show little else, since among many notes it is learned very slowly.
 COVERED_SHARES = {
-    "landing": 0.6,
-    "chain": 0.2,
-    "slider pile": 0.07,
+    "landing": 0.5,
+    "chain": 0.15,
+    "slider pile": 0.14,
     "heap": 0.06,
     "overlap": 0.07,
+    "flight": 0.08,
 }
 NEW, HARD_HIDDEN = (0.45, 0.95), 0.85  # Of its time on the screen, left.
 # Notes on one spot. By chance one picture in two hundred shows some with HD

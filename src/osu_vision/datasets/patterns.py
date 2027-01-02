@@ -323,6 +323,7 @@ def whips(w: Writer) -> None:
 
     Nobody can follow these. Who tries is away when the next one begins, as
     at 131 s of Nhelv [KATASTROPHE]: the hand has to stay where they start.
+    That spot creeps along at times, as at 43 s.
     """
     head, turn = w.spot.copy(), w.rng.uniform(0, 2 * np.pi)
     gap = float(w.rng.choice([0.25, 0.5], p=[0.8, 0.2]))
@@ -341,8 +342,12 @@ def whips(w: Writer) -> None:
     curve = "L" + "".join(f"|{x}:{y}" for x, y in corners[1:])
     walked = float(np.hypot(*np.diff(corners, axis=0).T).sum())
     path = slider_path(curve, corners[0], walked)
-    for _ in range(w.rng.integers(4, 25)):
-        w.along(path, lasts * w.beat_ms, 1, np.inf)
+    creeps = w.rng.uniform(1, 12) if w.rng.random() < 0.5 else 0.0
+    step = creeps * np.array([np.cos(turn), np.sin(turn)])
+    for index in range(w.rng.integers(4, 25)):
+        begins = np.clip(head + index * step, MARGIN, FIELD - MARGIN)
+        here = (path + begins - head).astype(path.dtype)
+        w.along(here, lasts * w.beat_ms, 1, np.inf)
         w.wait(gap - lasts)
     w.spot, w.heading = head, turn
     w.move(w.rng.uniform(*w.level.jump_px), 0.0)
@@ -374,6 +379,29 @@ def long_sliders(w: Writer) -> None:
         w.slider(beats, length, slides, w.rng.uniform(-0.4, 0.4))
         w.move(w.rng.uniform(20, w.level.jump_px[1]), w.rng.uniform(-1.5, 1.5))
         w.wait(0.5)
+
+
+def flights(w: Writer) -> None:
+    """Sliders whose balls fly off the screen and stay away for seconds.
+
+    Dozens last at once, and their bodies cover every note but its ring, as
+    at 142 s of Nhelv [KATASTROPHE].
+    """
+    gap = float(w.rng.choice([0.25, 0.5]))
+    lasts_ms = min(3000.0, w.rng.uniform(3, 32) * gap * w.beat_ms)
+    way, wide = w.rng.uniform(0, 2 * np.pi), w.rng.normal(0, 0.1)
+    distance, apart = np.exp(w.rng.uniform(7, 11)), w.rng.uniform(5, 65)
+    for _ in range(w.rng.integers(6, 33)):
+        head, heading, begins = w.spot, w.heading, w.now
+        way += wide * w.rng.normal()
+        ahead = head + 100 * np.array([np.cos(way), np.sin(way)])
+        curve = f"L|{ahead[0]:.1f}:{ahead[1]:.1f}"
+        path = slider_path(curve, head, distance)
+        w.along(path, lasts_ms, 1, np.inf)
+        w.spot, w.heading, w.now = head, heading, begins
+        w.move(apart, w.rng.normal(0, 0.8))
+        w.wait(gap)
+    w.now += lasts_ms
 
 
 def extreme_sliders(w: Writer) -> None:
@@ -638,6 +666,7 @@ FAMILIES: dict[str, dict[Phrase, float]] = {
     "landing": {landing: 1.0},
     "maze": {maze_slider: 0.6, jumps: 0.4},
     "overlap": {overlapping_sliders: 0.5, blanket: 0.35, jumps: 0.15},
+    "flight": {flights: 0.8, jumps: 0.2},
     "mixed": {
         jumps: 0.22,
         stream: 0.12,
