@@ -21,7 +21,7 @@ from osu_vision.datasets.beatmap import (
     HitObject,
 )
 from osu_vision.datasets.interface import Interface, render_menu
-from osu_vision.datasets.labels import Labels
+from osu_vision.datasets.labels import BEYOND_EDGE, Labels
 from osu_vision.datasets.mods import SPEEDS, at_speed
 from osu_vision.datasets.patterns import (
     EASY,
@@ -54,6 +54,9 @@ POOR_SHARE = 0.4  # Pictures of a game that goes badly.
 BREAK_SHARE = 0.06  # Moments with an empty field and only the cursor.
 # Charts drawn so far aside that notes lie across the edge of the picture.
 ASIDE_SHARE, ASIDE_PX = 0.1, 80.0
+# Moments of which one note lies right across an edge. Few do by chance, and
+# those with their middle off-screen were seen one time in six.
+EDGE_SHARE = 0.05
 # Other players have other cursors, and the game can scale them with the
 # circles: then they are a quarter as large at CS 10 as at CS 4.
 OTHER_CURSORS, CURSOR_SIZES = 0.5, (0.25, 1.7)
@@ -266,6 +269,19 @@ def _hides_spinner(cursor: WanderingCursor, style: Style) -> bool:
     return bare and cursor.hides(style.to_pixels(OSU_CENTRE), dot)
 
 
+def _across_an_edge(
+    note: HitObject, style: Style, rng: np.random.Generator
+) -> Style:
+    """Move the field until the middle of a note is about at an edge."""
+    far = np.array([WIDTH - 1.0, HEIGHT - 1.0])
+    spot = rng.uniform((0, 0), far)
+    axis = int(rng.integers(2))
+    beyond = style.radius * rng.uniform(-BEYOND_EDGE, BEYOND_EDGE)
+    spot[axis] = far[axis] + beyond if rng.random() < 0.5 else -beyond
+    here = style.to_pixels((note.x, note.y))
+    return replace(style, shift=style.shift + spot - here)
+
+
 def chart_clip(
     timeline: Timeline, style: Style, rng, now: float | None = None
 ) -> Clip:
@@ -358,5 +374,12 @@ def _endless_clips(
             aside = rng.uniform(-ASIDE_PX, ASIDE_PX, 2)
             style = replace(style, shift=style.shift + aside)
         timeline = Timeline(sample_chart(charts, style, rng))
+        notes = [o for o in timeline.chart.objects if o.kind != SPINNER]
         for _ in range(MOMENTS_PER_CHART):
-            yield chart_clip(timeline, style, rng)
+            if notes and rng.random() < EDGE_SHARE:
+                note = notes[rng.integers(len(notes))]
+                now = note.start_ms - rng.uniform(0, 0.9) * style.preempt
+                moved = _across_an_edge(note, style, rng)
+                yield chart_clip(timeline, moved, rng, now)
+            else:
+                yield chart_clip(timeline, style, rng)
