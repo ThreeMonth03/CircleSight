@@ -16,6 +16,7 @@ from osu_vision.datasets.clips import (
     WanderingCursor,
     covered_clips,
     sample_clips,
+    stacked_clips,
 )
 from osu_vision.datasets.patterns import (
     BESIDE_PX,
@@ -35,7 +36,7 @@ from osu_vision.datasets.stacking import (
     stack_heights,
     stacked,
 )
-from osu_vision.frame import APPROACH, HEAD, HEIGHT, WIDTH
+from osu_vision.frame import APPROACH, HEAD, HEIGHT, HIDDEN, WIDTH
 
 
 def gaps(family):
@@ -349,3 +350,15 @@ def test_covered_clips_show_notes_that_have_just_come_up():
         heads = clip.labels.target[:, clip.labels.target[HEAD] == 1]
         fresh += bool((heads[APPROACH] > NEW[0]).any())
     assert fresh > 40
+
+
+def test_stacked_clips_show_several_faded_notes_on_one_spot():
+    """By chance hardly one picture in two hundred does, with DT."""
+    several = 0
+    for clip in stacked_clips(60, np.random.default_rng(2)):
+        rows, columns = np.nonzero(clip.labels.target[HEAD] == 1)
+        faded = clip.labels.target[HIDDEN, rows, columns] > 0
+        spots = np.stack([rows, columns], 1)[faded]
+        gaps = np.abs(spots[:, None] - spots).max(2)
+        several += bool(((gaps > 0) & (gaps < 6)).any())
+    assert several > 30

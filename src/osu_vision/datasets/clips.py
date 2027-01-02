@@ -6,7 +6,7 @@ charts, some from the real charts that training may read.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from itertools import islice, pairwise
 
@@ -95,7 +95,13 @@ COVERED_SHARES = {
     "heap": 0.06,
     "overlap": 0.07,
 }
-NEW, COVERED_HIDDEN = (0.45, 0.95), 0.85  # Of its time on the screen, left.
+NEW, HARD_HIDDEN = (0.45, 0.95), 0.85  # Of its time on the screen, left.
+# Notes on one spot. By chance one picture in two hundred shows some with HD
+# that stay for less than 330 ms. Of two that are 45 ms apart, the second was
+# read there in less than a fifth of the pictures, without HD in all of them.
+STACK_SHARES = {"stack": 0.6, "pile": 0.15, "uneven pile": 0.15, "heap": 0.1}
+STACKED = 0.33, 0.95
+ONE_SPOT = 0.55  # In note radii.
 PLAIN_SHARE = 0.5  # With the skin of the lab on black, as in most plays.
 # With HD they were misread only where notes stay for about 300 ms, as at AR10
 # with DT. Notes that stay 450 ms were never misread.
@@ -226,6 +232,17 @@ def _comes_up_on_slider(chart: Chart) -> list[HitObject]:
     return found
 
 
+def _stands_on_another(chart: Chart) -> list[HitObject]:
+    """Notes on the spot of an earlier one that shows at the same time."""
+    found = []
+    for before, note in pairwise(chart.objects):
+        away = np.hypot(before.x - note.x, before.y - note.y)
+        shows = before.start_ms > note.start_ms - chart.preempt_ms
+        if shows and away < ONE_SPOT * chart.radius:
+            found.append(note)
+    return [note for note in found if note.kind != SPINNER]
+
+
 def _moment(timeline: Timeline, style: Style, rng) -> float:
     objects = timeline.chart.objects
     if rng.random() < BREAK_SHARE:
@@ -336,28 +353,48 @@ def covered_clips(count: int, rng: np.random.Generator) -> Iterator[Clip]:
     The border of the slider darkens where that of the note lights up, so in
     all they look like one note that is about to be due.
     """
-    return islice(_endless_covered(rng), count)
+    return islice(_endless_hard(COMES_UP, rng), count)
 
 
-def _endless_covered(rng: np.random.Generator) -> Iterator[Clip]:
+def stacked_clips(count: int, rng: np.random.Generator) -> Iterator[Clip]:
+    """Only moments with notes that lie on one another, mostly with HD."""
+    return islice(_endless_hard(ON_ONE_SPOT, rng), count)
+
+
+@dataclass(frozen=True)
+class _Hard:
+    """Moments that are hard to read, and seldom drawn by chance."""
+
+    families: dict[str, float]
+    notes: Callable[[Chart], list[HitObject]]  # Those that it is about.
+    left: tuple[float, float]  # Of the time that they stay.
+    speeds: tuple[float, ...] = (1.0,)
+
+
+COMES_UP = _Hard(COVERED_SHARES, _comes_up_on_slider, NEW)
+ON_ONE_SPOT = _Hard(
+    STACK_SHARES, _stands_on_another, STACKED, (1.0, SPEEDS["DT"])
+)
+
+
+def _endless_hard(hard: _Hard, rng: np.random.Generator) -> Iterator[Clip]:
     while True:
-        style = replace(
-            sample_style(rng), hidden=rng.random() < COVERED_HIDDEN
-        )
+        style = replace(sample_style(rng), hidden=rng.random() < HARD_HIDDEN)
         if rng.random() < BRIEF_SHARE:
             stay_ms = rng.uniform(*BRIEF_MS)
             style = replace(style, preempt=stay_ms, rate=SPEEDS["DT"])
         if rng.random() < PLAIN_SHARE:
             dark = np.zeros_like(style.background)
             style = replace(style, skin=Skin(), background=dark)
-        families, shares = zip(*COVERED_SHARES.items(), strict=True)
+        families, shares = zip(*hard.families.items(), strict=True)
         family = str(rng.choice(families, p=shares))
         chart = practice_chart(family, rng, SECONDS_PER_CHART, HARD)
+        chart = at_speed(chart, rng.choice(hard.speeds))
         timeline = Timeline(stacked(fit_chart(chart, style)))
-        notes = _comes_up_on_slider(timeline.chart)
+        notes = hard.notes(timeline.chart)
         for _ in range(MOMENTS_PER_CHART if notes else 0):
             note = notes[rng.integers(len(notes))]
-            now = note.start_ms - rng.uniform(*NEW) * style.preempt
+            now = note.start_ms - rng.uniform(*hard.left) * style.preempt
             yield chart_clip(timeline, style, rng, now)
 
 

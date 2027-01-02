@@ -222,11 +222,13 @@ def burst(w: Writer) -> None:
 
 
 def stack(w: Writer) -> None:
-    """Notes on exactly one place."""
+    """Notes on exactly one place, the last at times a slider."""
     gap = w.rng.choice([0.25, 0.5, 1.0])
     for _ in range(w.rng.integers(2, 7)):
         w.circle()
         w.wait(gap)
+    if w.rng.random() < 0.4:
+        w.slider(w.rng.choice([0.5, 1.0]), w.rng.uniform(40, 180))
     w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
 
 
