@@ -517,9 +517,16 @@ def coils(w: Writer) -> None:
         w.along(path, beats * w.beat_ms, 1, np.inf)
         w.wait(float(w.rng.choice(SHORT_GAPS)))
         w.spot = middle + w.rng.uniform(-0.6, 0.6, 2) * radius
-        for _ in range(w.rng.integers(1, 4)):
+        creeps, turn = w.rng.choice([0.0, 0.0, w.rng.uniform(3, 30)]), 6.3
+        gap = w.rng.choice([0.125, 0.25], p=[0.3, 0.7])
+        for _ in range(w.rng.integers(1, 5)):
             w.circle()
-            w.wait(0.25)
+            w.move(creeps, w.rng.uniform(0, turn))
+            turn = 0.0
+            w.wait(gap)
+        if w.rng.random() < 0.3:
+            w.slider(gap, w.rng.uniform(20, 120))
+            w.wait(gap)
         w.move(w.rng.uniform(*w.level.jump_px), w.rng.uniform(0, 6.3))
         w.wait(0.25)
 
@@ -664,6 +671,7 @@ FAMILIES: dict[str, dict[Phrase, float]] = {
     "slider": {long_sliders: 0.65, kick_sliders: 0.2, buzz_slider: 0.15},
     "extreme slider": {extreme_sliders: 0.85, jumps: 0.15},
     "chain": {chained_sliders: 0.5, coils: 0.4, jumps: 0.1},
+    "coil": {coils: 1.0},
     "landing": {landing: 1.0},
     "maze": {maze_slider: 0.6, jumps: 0.4},
     "overlap": {overlapping_sliders: 0.5, blanket: 0.35, jumps: 0.15},

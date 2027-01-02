@@ -65,7 +65,7 @@ from osu_vision.workers import worker_pool
 
 LABELLED_TOGETHER = 256  # Frames of a recording.
 CHARTS_PER_CHUNK = 16  # Reading all of them would take longer than drawing.
-COVERED = 7  # One clip in so many shows a note that comes up on a slider,
+COVERED = 5  # One clip in so many shows a note that comes up on a slider,
 STACKED = 12  # one in so many, notes on one spot,
 BURIED = 6  # and one in so many, notes below sliders.
 HELD_OUT_SEED, HELD_OUT_CHUNKS = 900_000, 4

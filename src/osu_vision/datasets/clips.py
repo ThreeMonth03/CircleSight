@@ -90,8 +90,9 @@ RESTS_SHARE, RESTS_PX, GLOW_PX = 0.6, 30.0, 6.0
 # by chance only one note in seven thousand is seen like this.
 # Most show little else, since among many notes it is learned very slowly.
 COVERED_SHARES = {
-    "landing": 0.6,
-    "chain": 0.2,
+    "landing": 0.3,
+    "coil": 0.4,
+    "chain": 0.1,
     "slider pile": 0.07,
     "heap": 0.06,
     "overlap": 0.07,
