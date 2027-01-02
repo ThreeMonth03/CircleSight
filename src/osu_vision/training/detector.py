@@ -21,6 +21,7 @@ from osu_vision.datasets.autolabel import hide_cursor, load_recording
 from osu_vision.datasets.clips import (
     SECONDS_PER_CHART,
     WanderingCursor,
+    buried_clips,
     covered_clips,
     sample_clips,
     stacked_clips,
@@ -64,8 +65,9 @@ from osu_vision.workers import worker_pool
 
 LABELLED_TOGETHER = 256  # Frames of a recording.
 CHARTS_PER_CHUNK = 16  # Reading all of them would take longer than drawing.
-COVERED = 5  # One clip in so many shows a note that comes up on a slider,
-STACKED = 6  # and one in so many, notes on one spot.
+COVERED = 7  # One clip in so many shows a note that comes up on a slider,
+STACKED = 12  # one in so many, notes on one spot,
+BURIED = 6  # and one in so many, notes below sliders.
 HELD_OUT_SEED, HELD_OUT_CHUNKS = 900_000, 4
 CALIBRATION_SEED, CALIBRATION_CHUNKS = 800_000, 16
 
@@ -91,12 +93,16 @@ def render_chunk(job: tuple[str, int, int]) -> Arrays:
     """So many clips as pictures, targets and weights."""
     part, count, seed = job
     rng = np.random.default_rng(seed)
-    covered, piled = count // COVERED, count // STACKED
+    asked = {
+        covered_clips: count // COVERED,
+        stacked_clips: count // STACKED,
+        buried_clips: count // BURIED,
+    }
     charts = draw(part, CHARTS_PER_CHUNK, rng)
-    usual = sample_clips(charts, count - covered - piled, rng)
-    hard = chain(covered_clips(covered, rng), stacked_clips(piled, rng))
+    usual = sample_clips(charts, count - sum(asked.values()), rng)
+    hard = (clips(number, rng) for clips, number in asked.items())
     arrays = _room_for(count, 3 * len(HISTORY_LAGS_MS))
-    for place, clip in enumerate(chain(usual, hard)):
+    for place, clip in enumerate(chain(usual, *hard)):
         labels = clip.labels
         parts = clip.pixels, labels.target, labels.weight
         for array, value in zip(arrays, parts, strict=True):

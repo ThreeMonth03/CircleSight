@@ -14,6 +14,7 @@ from osu_vision.datasets.beatmap import (
 from osu_vision.datasets.clips import (
     NEW,
     WanderingCursor,
+    buried_clips,
     covered_clips,
     sample_clips,
     stacked_clips,
@@ -37,7 +38,7 @@ from osu_vision.datasets.stacking import (
     stack_heights,
     stacked,
 )
-from osu_vision.frame import APPROACH, HEAD, HEIGHT, HIDDEN, WIDTH
+from osu_vision.frame import APPROACH, BODY, HEAD, HEIGHT, HIDDEN, WIDTH
 
 
 def gaps(family):
@@ -379,3 +380,13 @@ def test_stacked_clips_show_several_faded_notes_on_one_spot():
         gaps = np.abs(spots[:, None] - spots).max(2)
         several += bool(((gaps > 0) & (gaps < 6)).any())
     assert several > 30
+
+
+def test_buried_clips_show_notes_below_sliders_mostly_with_rings():
+    ringed = below = 0
+    for clip in buried_clips(60, np.random.default_rng(2)):
+        rows, columns = np.nonzero(clip.labels.target[HEAD] == 1)
+        faded = clip.labels.target[HIDDEN, rows, columns] > 0
+        ringed += bool((~faded).any())
+        below += bool((clip.labels.target[BODY, rows, columns] > 0).any())
+    assert ringed > 30 and below > 40

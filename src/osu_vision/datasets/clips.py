@@ -90,17 +90,19 @@ RESTS_SHARE, RESTS_PX, GLOW_PX = 0.6, 30.0, 6.0
 # by chance only one note in seven thousand is seen like this.
 # Most show little else, since among many notes it is learned very slowly.
 COVERED_SHARES = {
-    "landing": 0.5,
-    "chain": 0.15,
-    "slider pile": 0.14,
+    "landing": 0.6,
+    "chain": 0.2,
+    "slider pile": 0.07,
     "heap": 0.06,
     "overlap": 0.07,
-    "flight": 0.08,
 }
 NEW, HARD_HIDDEN = (0.45, 0.95), 0.85  # Of its time on the screen, left.
+# Notes whose discs lie below the bodies of many sliders. Only their rings
+# tell of them, so most are drawn without HD.
+BURIED_SHARES = {"flight": 0.5, "slider pile": 0.35, "overlap": 0.15}
+BURIED, BURIED_HIDDEN = (0.1, 0.95), 0.3
 # Notes on one spot. By chance one picture in two hundred shows some with HD
-# that stay for less than 330 ms. Of two that are 45 ms apart, the second was
-# read there in less than a fifth of the pictures, without HD in all of them.
+# that stay for less than 330 ms.
 STACK_SHARES = {"stack": 0.6, "pile": 0.15, "uneven pile": 0.15, "heap": 0.1}
 STACKED = 0.33, 0.95
 ONE_SPOT = 0.55  # In note radii.
@@ -363,6 +365,11 @@ def stacked_clips(count: int, rng: np.random.Generator) -> Iterator[Clip]:
     return islice(_endless_hard(ON_ONE_SPOT, rng), count)
 
 
+def buried_clips(count: int, rng: np.random.Generator) -> Iterator[Clip]:
+    """Only moments with notes below the bodies of sliders, mostly rings."""
+    return islice(_endless_hard(BELOW_SLIDERS, rng), count)
+
+
 @dataclass(frozen=True)
 class _Hard:
     """Moments that are hard to read, and seldom drawn by chance."""
@@ -370,18 +377,22 @@ class _Hard:
     families: dict[str, float]
     notes: Callable[[Chart], list[HitObject]]  # Those that it is about.
     left: tuple[float, float]  # Of the time that they stay.
+    hidden: float = HARD_HIDDEN  # The share with HD.
     speeds: tuple[float, ...] = (1.0,)
 
 
 COMES_UP = _Hard(COVERED_SHARES, _comes_up_on_slider, NEW)
+BELOW_SLIDERS = _Hard(
+    BURIED_SHARES, _comes_up_on_slider, BURIED, BURIED_HIDDEN
+)
 ON_ONE_SPOT = _Hard(
-    STACK_SHARES, _stands_on_another, STACKED, (1.0, SPEEDS["DT"])
+    STACK_SHARES, _stands_on_another, STACKED, speeds=(1.0, SPEEDS["DT"])
 )
 
 
 def _endless_hard(hard: _Hard, rng: np.random.Generator) -> Iterator[Clip]:
     while True:
-        style = replace(sample_style(rng), hidden=rng.random() < HARD_HIDDEN)
+        style = replace(sample_style(rng), hidden=rng.random() < hard.hidden)
         if rng.random() < BRIEF_SHARE:
             stay_ms = rng.uniform(*BRIEF_MS)
             style = replace(style, preempt=stay_ms, rate=SPEEDS["DT"])

@@ -387,9 +387,10 @@ def flights(w: Writer) -> None:
     Dozens last at once, and their bodies cover every note but its ring, as
     at 142 s of Nhelv [KATASTROPHE].
     """
-    gap = float(w.rng.choice([0.25, 0.5]))
+    gap = float(w.rng.choice([0.25, 0.5], p=[0.8, 0.2]))
     lasts_ms = min(3000.0, w.rng.uniform(3, 32) * gap * w.beat_ms)
-    way, wide = w.rng.uniform(0, 2 * np.pi), w.rng.normal(0, 0.1)
+    way, wide = w.rng.uniform(0, 2 * np.pi), w.rng.choice([0.0, 0.1])
+    to_and_fro = np.pi * (w.rng.random() < 0.4)
     distance, apart = np.exp(w.rng.uniform(7, 11)), w.rng.uniform(5, 65)
     for _ in range(w.rng.integers(6, 33)):
         head, heading, begins = w.spot, w.heading, w.now
@@ -399,7 +400,7 @@ def flights(w: Writer) -> None:
         path = slider_path(curve, head, distance)
         w.along(path, lasts_ms, 1, np.inf)
         w.spot, w.heading, w.now = head, heading, begins
-        w.move(apart, w.rng.normal(0, 0.8))
+        w.move(apart, to_and_fro + w.rng.normal(0, 0.5))
         w.wait(gap)
     w.now += lasts_ms
 
